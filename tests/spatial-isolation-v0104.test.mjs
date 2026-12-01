@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
-const base=process.env.WALLPIPE_TEST_URL||'http://127.0.0.1:8765/spatial-v0104/';
+const base=process.env.WALLPIPE_TEST_URL||'http://127.0.0.1:8765/spatial-v0104/index.html';
 const browser=await chromium.launch({headless:true});
 try{
  for(const experiment of ['baseline','warmup','points']){
@@ -33,7 +33,9 @@ try{
    window.dispatchEvent(new Event('xrloaded'));
   `}));
   await page.clock.install();
-  await page.goto(base+'?spatialDebug=1&probe=cube&hands=off&experiment='+experiment);
+  const response=await page.goto(base+'?spatialDebug=1&probe=cube&hands=off&experiment='+experiment);
+  assert(response?.ok(), 'Candidate document must load: '+response?.status());
+  assert.match(await page.title(),/v0\.10\.4/);
   await page.getByRole('button',{name:'ARカメラを開始',exact:true}).click();
   await page.evaluate(()=>{for(let i=0;i<10;i++)window.fixtureMove()});
   const phase=()=>page.locator('#app').getAttribute('data-phase');
