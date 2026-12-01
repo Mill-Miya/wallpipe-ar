@@ -1,3 +1,7 @@
+## v0.10.3 — 空間固定・実機試験候補
+
+[試験候補](https://mill-miya.github.io/wallpipe-ar/spatial-v0103/)の配置前スキャン案内と、下向き・方向転換時の特徴点診断を更新しました。[録画解析・設計・再試験手順](docs/spatial-v0103.md)。
+
 ## v0.10.2 — Spatial Stability Update 候補版
 
 SDKの描画カメラに位置・姿勢・投影を一本化し、配置時の照準をSDK投影に合わせました。[空間固定の設計・比較・iPhone試験手順](docs/spatial-v0102.md)。実空間での精度はiPhone Safariで確認待ちです。

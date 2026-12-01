@@ -8,6 +8,8 @@ if(!THREE||!Engine||!Gestures||!HandMap||!TrackingGate||!ValveAssets||!PipeAsset
 const $=id=>document.getElementById(id);
 const Spatial=window.WallPipeSpatialPose;
 const debug=window.WallPipeSpatialDebug;
+const reference=debug?window.WallPipeSpatialReference.create():null;
+let referenceRoot=null,featureEvidence=null;
 const placementFrame=Spatial.createPlacementFrame(THREE);
 const inverseProjection=new THREE.Matrix4();
 const initialOrigin=()=>({origin:{x:0,y:1.6,z:0},facing:{x:0,y:0,z:0,w:1}});
@@ -317,7 +319,12 @@ function buildNetwork(){
  }
  refreshFlow();syncControls();
 }
-function resetPlacement(){placementFrame.clear();debug?.mark('reset-placement');stopHandSampling();clearHandOcclusion();ui.stage.classList.remove('ar-placed');if(anchor){anchor.visible=false;}modelReady=false;forcedPlacement=false;ui.reticle.classList.remove('is-placed');ui.distance.disabled=false;ui.height.disabled=false;ui.scale.disabled=false;ui.presetExplore.disabled=false;ui.presetOverview.disabled=false;ui.reset.disabled=true;Gestures.reset(gesture);showHandPoint(null,'');updateQuickAction();state(tracking?'ready':'loading',tracking?'配管を配置できます':'空間を認識中');info('＋を壁に向けて再配置してください。');if(started&&!tracking&&!fatalError)waitForTracking();}
+function resetSpatialReference(){
+ reference?.reset();
+ referenceRoot?.position.set(0,0,0);
+ featureEvidence=null;
+}
+function resetPlacement(){resetSpatialReference();placementFrame.clear();debug?.mark('reset-placement');stopHandSampling();clearHandOcclusion();ui.stage.classList.remove('ar-placed');if(anchor){anchor.visible=false;}modelReady=false;forcedPlacement=false;ui.reticle.classList.remove('is-placed');ui.distance.disabled=false;ui.height.disabled=false;ui.scale.disabled=false;ui.presetExplore.disabled=false;ui.presetOverview.disabled=false;ui.reset.disabled=true;Gestures.reset(gesture);showHandPoint(null,'');updateQuickAction();state(tracking?'ready':'loading',tracking?'配管を配置できます':'空間を認識中');info('＋を壁に向けて再配置してください。');if(started&&!tracking&&!fatalError)waitForTracking();}
 function placeModel(force=false){
  if((!tracking&&!force)||!camera||!anchor||fatalError||!started){info('追跡が安定してから配置してください。');return;}
  // Tracking comes from XR8; the approximate wall target is 1.5m along the view ray.
@@ -336,7 +343,8 @@ function placeModel(force=false){
  poseOrigin=camera.position.clone();poseRotation=camera.quaternion.clone();
  lastPoseDisplay=0;
  placementFrame.capture(anchor);
- debug?.mark('placement',{forced:force,distance:Number(ui.distance.value),height:Number(ui.height.value),scale:anchor.scale.x,
+ const features=reference?.capture(performance.now(),Number(ui.distance.value));
+ debug?.mark('placement',{features,forced:force,distance:Number(ui.distance.value),height:Number(ui.height.value),scale:anchor.scale.x,
   position:anchor.position.toArray(),rotation:anchor.quaternion.toArray(),worldMatrix:anchor.matrixWorld.toArray()});
  forcedPlacement=force;clearTimeout(trackingTimeout);
  modelReady=true;ui.stage.classList.add('ar-placed');ui.reset.disabled=false;
@@ -466,9 +474,14 @@ function pipePipelineModule(){return {
   const hemisphere=new THREE.HemisphereLight(0xf3fffc,0x49605f,2.2);
   const light=new THREE.DirectionalLight(0xffffff,1.5);light.position.set(-1,2,3);
   xrLights=[hemisphere,light];scene.add(...xrLights);
-  anchor=new THREE.Group();anchor.name='wallpipe-fixed-world-anchor';anchor.visible=false;scene.add(anchor);
+  referenceRoot?.removeFromParent();
+  referenceRoot=debug?.correctFeatures?new THREE.Group():null;
+  if(referenceRoot)scene.add(referenceRoot);
+  resetSpatialReference();
+  anchor=new THREE.Group();anchor.name='wallpipe-fixed-world-anchor';anchor.visible=false;
+  (referenceRoot??scene).add(anchor);
   window.XR8.XrController.updateCameraProjectionMatrix(initialOrigin());
-  buildNetwork();state('loading','空間を認識中');info('模様のある床や家具をゆっくり映してください。');updateQuickAction();
+  buildNetwork();state('loading','空間を認識中');info('床・壁の角・家具をゆっくり映し、置きたい方向に戻してください。');updateQuickAction();
  },
  onAttach:({video:sourceVideo,stream:sourceStream})=>{
   video=sourceVideo||null;
@@ -490,6 +503,7 @@ function pipePipelineModule(){return {
   debug?.mark('session-end');
   video=null;tracking=false;TrackingGate.reset(trackingGate);
   releaseAnchorResources();
+  referenceRoot?.removeFromParent();referenceRoot=null;resetSpatialReference();
   for(const light of xrLights)light.removeFromParent();
   xrLights=[];scene=null;camera=null;valves=[];network=null;
   if(!hadError)resetPlacement();
@@ -513,10 +527,18 @@ function pipePipelineModule(){return {
   const status=reality?.trackingStatus||'INITIALIZING';
   const reason=reality?.trackingReason||'UNSPECIFIED';
   const poseValid=Spatial.validFrame(reality);
-  const stable=TrackingGate.update(trackingGate,poseValid?status:'INITIALIZING');
-  if(debug&&camera){
-   camera.updateMatrixWorld(true);
-   debug.frame({now,frameStartResult,reality,camera,anchor,placementFrame,stable,video,maskVisible:Boolean(handDepthMask?.mesh.visible)});
+  const stable=TrackingGate.update(trackingGate,poseValid?status:'INITIALIZING',modelReady?10:30);
+  if(reference){
+   const evidence=reference.sample({now,normal:poseValid&&status==='NORMAL',points:reality?.worldPoints,rotation:reality?.rotation});
+   if(!poseValid||status!=='NORMAL')featureEvidence=null;
+   if(evidence)featureEvidence=evidence;
+   if(evidence?.correction){
+    const {x,y,z}=evidence.correction;
+    // Offset only the world reference of the isolated cube experiment.
+    // XR8 retains full ownership of the render camera and its projection.
+    if(referenceRoot){referenceRoot.position.set(x,y,z);referenceRoot.updateMatrixWorld(true);}
+    debug.mark('shared-map-translation',{applied:Boolean(referenceRoot),...evidence});
+   }
   }
   if(stable!==tracking||status!==lastTracking||reason!==lastReason){
    const lostTracking=tracking&&!stable;
@@ -527,19 +549,24 @@ function pipePipelineModule(){return {
    ui.rescan.disabled=false;
    if(tracking){
     state('ready',modelReady?'配管を配置しました':'配管を配置できます');
-    info(modelReady?'バルブをつまんで回すか、タップで開閉できます。':'中央の＋を壁に向けて配置してください。');
+    info(modelReady?'バルブをつまんで回すか、タップで開閉できます。':'周囲を映してから、中央の＋を置きたい場所に向けてください。');
    }else if(forcedPlacement&&modelReady){
     state('loading','手動配置（空間追跡の安定待ち）');
     info('追跡が安定するまで位置がずれる場合があります。必要に応じて配置を解除してください。');
    }else if(!trackingSlow){
     state('loading',modelReady?'空間追跡の復帰待ち':'空間を認識中');
-    info('模様のある床や家具をゆっくり映してください。');
+    info('床・壁の角・家具をゆっくり映し、置きたい方向に戻してください。');
    }
    updateQuickAction();
   }
   if(modelReady&&anchor){
    if(tracking){forcedPlacement=false;anchor.visible=true;}
    else if(!forcedPlacement)anchor.visible=false;
+  }
+  if(debug&&camera){
+   camera.updateMatrixWorld(true);anchor?.updateWorldMatrix(true,false);
+   debug.frame({now,frameStartResult,reality,camera,anchor,placementFrame,stable,video,
+    features:featureEvidence,offset:referenceRoot?.position.toArray()??null,maskVisible:Boolean(handDepthMask?.mesh.visible)});
   }
   if(tracking||forcedPlacement)animateFlow();
   if(!tracking&&!forcedPlacement){
@@ -565,7 +592,7 @@ function startAR(){
  info('許可を求められたら、カメラの利用を許可してください。');
  updateQuickAction();
  try{
-  window.XR8.XrController.configure({disableWorldTracking:false,scale:debug?.scale??'absolute'});
+  window.XR8.XrController.configure({disableWorldTracking:false,scale:debug?.scale??'absolute',enableWorldPoints:Boolean(debug)});
   const modules=[window.XR8.GlTextureRenderer.pipelineModule(),window.XR8.Threejs.pipelineModule(),window.XR8.XrController.pipelineModule()];
   if(window.XRExtras?.FullWindowCanvas?.pipelineModule)modules.push(window.XRExtras.FullWindowCanvas.pipelineModule());
   else ui.trackingDetails.textContent='全画面補正ライブラリを取得できません。再読み込みを試してください。';

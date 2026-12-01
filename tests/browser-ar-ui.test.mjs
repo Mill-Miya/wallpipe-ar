@@ -48,12 +48,12 @@ async function installXRFixture(page, supported = true) {
           world.onStart();
           const baseProjection=camera.projectionMatrix.toArray();
           const basePose={x:0,y:1.6,z:0}, identity={x:0,y:0,z:0,w:1};
-          window.xrMove=(position=basePose,rotation=identity,intrinsics=baseProjection,trackingStatus='NORMAL')=>{
-            const frame={processCpuResult:{reality:{trackingStatus,position,rotation,intrinsics}}};
+          window.xrMove=(position=basePose,rotation=identity,intrinsics=baseProjection,trackingStatus='NORMAL',worldPoints)=>{
+            const frame={processCpuResult:{reality:{trackingStatus,position,rotation,intrinsics,worldPoints}}};
             for(const module of modules)module.onUpdate?.(frame);
             for(const module of modules)module.onRender?.(frame);
           };
-          window.xrTrack=()=>{for(let i=0;i<10;i++)window.xrMove();};
+          window.xrTrack=()=>{for(let i=0;i<30;i++)window.xrMove();};
           window.xrLose=()=>{for(let i=0;i<3;i++)window.xrMove({x:3,y:1.6,z:0},identity,baseProjection,'LIMITED');};
           window.xrDetach=()=>world.onDetach();
           window.xrFail=()=>world.onCameraStatusChange({status:'failed'});
@@ -343,3 +343,47 @@ try{
  assert.deepEqual(errors,[]);
  console.log('PASS desktop default 3D, rendered-valve click and slider controls');
 }finally{await desktop.close();}
+
+const referenceBrowser=await launch();
+try{
+ for(const apply of [false,true]){
+  const page=await referenceBrowser.newPage({viewport:{width:390,height:844}});
+  await installXRFixture(page);
+  await page.clock.install();
+  await page.goto(base+'?spatialDebug=1&probe=cube&hands=off'+(apply?'&reference=correct':''));
+  const action=page.locator('#quickAction');
+  await action.click();
+  await page.evaluate(()=>window.xrTrack());
+  const sample=async(shifted)=>{
+   await page.clock.runFor(180);
+   await page.evaluate(shifted=>{
+    const dx=shifted?.14:0,dy=shifted?.12:0,dz=shifted?-.07:0;
+    const worldPoints=Array.from({length:20},(_,id)=>({id,confidence:1,
+     position:{x:(id%5)*.2+dx,y:1+Math.floor(id/5)*.16+dy,z:-2+(id%3)*.12+dz}}));
+    window.xrMove({x:dx,y:1.6+dy,z:dz},undefined,undefined,undefined,worldPoints);
+   },shifted);
+  };
+  for(let i=0;i<4;i++)await sample(false);
+  await action.click();
+  const cube=()=>page.evaluate(()=>{
+   const anchor=window.xrScene.getObjectByName('wallpipe-fixed-world-anchor');
+   const world=anchor.getWorldPosition(new THREE.Vector3());
+   return {world:world.toArray(),fixed:anchor.position.toArray(),projection:world.project(window.xrCamera).toArray(),
+    log:window.WallPipeSpatialDebug.snapshot()};
+  });
+  const before=await cube();
+  for(let i=0;i<2;i++)await sample(true);
+  assert.deepEqual((await cube()).world,before.world,'A short disagreement may not move the reference');
+  await sample(true);
+  const after=await cube();
+  assert.deepEqual(after.fixed,before.fixed,'Local placement is immutable');
+  const frame=after.log.records.findLast(event=>event.event==='shared-map-translation');
+  assert.equal(frame?.applied,apply);
+  const difference=Math.max(...after.projection.map((value,i)=>Math.abs(value-before.projection[i])));
+  assert(apply?difference<1e-6:difference>.05,'Coherent map jump should cancel only in the opt-in experiment');
+  await page.evaluate(()=>window.xrMove({x:.14,y:1.72,z:-.07},undefined,undefined,undefined,[]));
+  assert.deepEqual((await cube()).world,after.world,'Unmatched features may not move the current reference');
+  await page.close();
+ }
+ console.log('PASS: SDK map translation is recorded by default and canceled only by the isolated cube experiment');
+}finally{await referenceBrowser.close();}
