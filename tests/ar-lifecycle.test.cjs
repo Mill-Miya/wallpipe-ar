@@ -52,7 +52,7 @@ assert(!src.includes('if(tracking){sampleHand();animateFlow();}'),'Do not block 
 console.log('PASS: AR teardown, stale valve disposal, cached GLB geometry safety, separate hand scheduler');
 
 // A live position readout must decrease when walking back toward the origin.
-const poseStart=src.indexOf('function syncWorldPosition(');
+const poseStart=src.indexOf('function updatePoseReadout(');
 const poseEnd=src.indexOf('const desktopPreview=',poseStart);
 const hud={hidden:true,textContent:''};
 const position={
@@ -64,22 +64,31 @@ const position={
 let now=1000;
 const poseContext={
  camera:{position,quaternion:{clone(){return{angleTo(){return 0;}};}},updateMatrixWorld(){}},
- $:()=>hud,performance:{now:()=>now},Number,Math
+ $:()=>hud,debug:null,Spatial:require('../js/spatial-pose.js'),now,Number,Math
 };
 vm.runInNewContext('let poseOrigin=null,poseRotation=null,lastPoseDisplay=0;'+src.slice(poseStart,poseEnd),poseContext);
 function feedPose(x,status='NORMAL'){
  now+=400;
  poseContext.reality={position:{x,y:1.6,z:0},trackingStatus:status};
- vm.runInNewContext('syncWorldPosition(reality)',poseContext);
+ poseContext.now=now;
+ position.set(x,1.6,0); // Render camera updated by Threejs, not the readout.
+ vm.runInNewContext('updatePoseReadout(reality,now)',poseContext);
  return hud.textContent;
 }
 assert.match(feedPose(0),/0.0 cm/);
 assert.match(feedPose(1),/水平 100.0 cm.*上下 0.0 cm/);
 now+=400;
 poseContext.reality={position:{x:0,y:3.26,z:0},trackingStatus:'NORMAL'};
-vm.runInNewContext('syncWorldPosition(reality)',poseContext);
+poseContext.now=now;
+position.set(0,3.26,0);
+vm.runInNewContext('updatePoseReadout(reality,now)',poseContext);
 assert.match(hud.textContent,/水平 0.0 cm.*上下 166.0 cm/,'A height estimate change must not appear as horizontal walking');
 assert.match(feedPose(.4,'LIMITED'),/40.0 cm.*LIMITED/);
 assert.match(feedPose(0),/0.0 cm.*NORMAL/);
 assert.doesNotMatch(hud.textContent,/未検出/,'Returning to the origin does not mean translation was never detected');
+poseContext.now=now+500;
+poseContext.reality={position:{x:12,y:7,z:-5},trackingStatus:'NORMAL'};
+vm.runInNewContext('updatePoseReadout(reality,now)',poseContext);
+assert.equal(position.x,0,'HUD must never overwrite the rendered camera');
+assert.match(hud.textContent,/水平 0.0 cm/,'Readout follows the actual render pose');
 console.log('PASS live position decreases on return motion and shows actual tracking state');

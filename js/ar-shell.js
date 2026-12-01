@@ -47,7 +47,11 @@ async function loadAR() {
       import('./valve-assets.js?rev=quality1'),
       import('./pipe-assets.js?rev=quality1')
     ]);
-    await import('./ar-hand.js?rev=quality1');
+    if(!window.WallPipeDesktopPreview&&new URLSearchParams(location.search).get('spatialDebug')==='1'){
+      const {createSpatialDebug}=await import('./spatial-debug.js?rev=spatial1');
+      window.WallPipeSpatialDebug=createSpatialDebug();
+    }
+    await import('./ar-hand.js?rev=spatial1');
   } catch (error) {
     app.dataset.phase = 'error';
     document.getElementById('status').dataset.status = 'error';

@@ -6,6 +6,11 @@ const THREE=window.THREE, Engine=window.WallPipeEngine, Gestures=window.WallPipe
 const HandMap=window.WallPipeHandScreenMap, TrackingGate=window.WallPipeTrackingGate, ValveAssets=window.WallPipeValveAssets,PipeAssets=window.WallPipePipeAssets,HandDepthMask=window.WallPipeHandDepthMask, HandLoader=window.WallPipeHandModelLoader,ValveMount=window.WallPipeValvePlacement,FlowVisuals=window.WallPipeFlowVisuals;
 if(!THREE||!Engine||!Gestures||!HandMap||!TrackingGate||!ValveAssets||!PipeAssets||!HandDepthMask||!HandLoader||!ValveMount||!FlowVisuals)throw new Error('Missing WallPipe dependencies or mesh loaders');
 const $=id=>document.getElementById(id);
+const Spatial=window.WallPipeSpatialPose;
+const debug=window.WallPipeSpatialDebug;
+const placementFrame=Spatial.createPlacementFrame(THREE);
+const inverseProjection=new THREE.Matrix4();
+const initialOrigin=()=>({origin:{x:0,y:1.6,z:0},facing:{x:0,y:0,z:0,w:1}});
 const ui={app:$('app'),stage:$('stage'),canvas:$('arCanvas'),reset:$('reset'),collapse:$('collapse'),valveControls:$('valveControls'),preview:$('preview'),status:$('status'),statusText:$('statusText'),info:$('info'),hand:$('handState'),pointer:$('pointer'),opening:$('opening'),openingOut:$('openingOut'),select:$('valveSelect'),toggle:$('toggle'),summary:$('flowSummary'),quick:$('quickAction'),alignment:$('handTransform'),handRetry:$('handRetry'),rescan:$('rescan'),trackingDetails:$('trackingDetails'),handHud:$('handHud'),scale:$('placeScale'),scaleOut:$('placeScaleOut'),distance:$('placeDistance'),distanceOut:$('placeDistanceOut'),height:$('placeHeight'),heightOut:$('placeHeightOut'),reticle:$('targetReticle'),occlusion:$('handOcclusion'),occlusionToggle:$('handOcclusionToggle'),presetExplore:$('presetExplore'),presetOverview:$('presetOverview'),handFailureDetails:$('handFailureDetails')};
 const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v));
 let started=false,scene=null,camera=null,anchor=null,video=null,ownedVideo=null,tracking=false,lastTracking='',lastReason='';
@@ -15,27 +20,24 @@ let engineChecked=false,deviceSupported=false,trackingTimeout;
 let forcedPlacement=false;
 let poseOrigin=null,poseRotation=null,lastPoseDisplay=0;
 let xrLights=[];
-function syncWorldPosition(reality){
- const position=reality?.position;
+function updatePoseReadout(reality,now){
  const hud=$('positionHud');
- if(!position||![position.x,position.y,position.z].every(Number.isFinite)){
-  hud.hidden=false;
+ hud.hidden=false;
+ if(!Spatial.validPosition(reality?.position)){
   hud.textContent='位置データを待っています';
   return;
  }
- // Apply the SDK's translation to the actual rendering camera each frame.
- camera.position.set(position.x,position.y,position.z);
- camera.updateMatrixWorld(true);
  if(!poseOrigin){poseOrigin=camera.position.clone();poseRotation=camera.quaternion.clone();}
- const horizontalShift=Math.hypot(position.x-poseOrigin.x,position.z-poseOrigin.z);
- const verticalShift=position.y-poseOrigin.y;
- const poseTurn=poseRotation.angleTo(camera.quaternion)*180/Math.PI;
- const now=performance.now();
  if(lastPoseDisplay&&now-lastPoseDisplay<300)return;
  lastPoseDisplay=now;
- hud.hidden=false;
+ const horizontalShift=Math.hypot(camera.position.x-poseOrigin.x,camera.position.z-poseOrigin.z);
+ const verticalShift=camera.position.y-poseOrigin.y;
+ const poseTurn=poseRotation.angleTo(camera.quaternion)*180/Math.PI;
  const status=reality.trackingStatus==='NORMAL'?'正常（NORMAL）':reality.trackingStatus==='LIMITED'?'制限あり（LIMITED）':'初期化中';
- hud.textContent='水平 '+(horizontalShift*100).toFixed(1)+' cm ／ 上下 '+(verticalShift*100).toFixed(1)+' cm ／ 向き '+Math.round(poseTurn)+'° ／ 追跡 '+status;
+ const meters=debug?.scale!=='responsive';
+ const unit=meters?' cm':' SDK単位',factor=meters?100:1;
+ hud.textContent='水平 '+(horizontalShift*factor).toFixed(meters?1:3)+unit+' ／ 上下 '+(verticalShift*factor).toFixed(meters?1:3)+unit+
+  ' ／ 向き '+Math.round(poseTurn)+'° ／ 追跡 '+status;
 }
 
 const desktopPreview=window.WallPipeDesktopPreview===true;
@@ -216,6 +218,7 @@ function buildNetwork(){
  if(!anchor){syncControls();return;}
  releaseAnchorResources(true);
  valves=[];
+ if(debug?.probe){debug.addProbe(THREE,anchor);syncControls();return;}
  const ownedMaterials=[],labelTextures=[];
  const material=(color,metalness=.4,opacity=1)=>{const m=new THREE.MeshStandardMaterial({color,metalness,roughness:.51,transparent:opacity<1,opacity,depthWrite:opacity===1});ownedMaterials.push(m);return m;};
  const tint={water:[0x7b9ca6,0x6d8493],air:[0x829f98,0x69828d],plant:[0x998b7b,0x7b828a]}[mode];
@@ -314,13 +317,13 @@ function buildNetwork(){
  }
  refreshFlow();syncControls();
 }
-function resetPlacement(){stopHandSampling();clearHandOcclusion();ui.stage.classList.remove('ar-placed');if(anchor){anchor.visible=false;}modelReady=false;forcedPlacement=false;ui.reticle.classList.remove('is-placed');ui.distance.disabled=false;ui.height.disabled=false;ui.scale.disabled=false;ui.presetExplore.disabled=false;ui.presetOverview.disabled=false;ui.reset.disabled=true;Gestures.reset(gesture);showHandPoint(null,'');updateQuickAction();state(tracking?'ready':'loading',tracking?'配管を配置できます':'空間を認識中');info('＋を壁に向けて再配置してください。');if(started&&!tracking&&!fatalError)waitForTracking();}
+function resetPlacement(){placementFrame.clear();debug?.mark('reset-placement');stopHandSampling();clearHandOcclusion();ui.stage.classList.remove('ar-placed');if(anchor){anchor.visible=false;}modelReady=false;forcedPlacement=false;ui.reticle.classList.remove('is-placed');ui.distance.disabled=false;ui.height.disabled=false;ui.scale.disabled=false;ui.presetExplore.disabled=false;ui.presetOverview.disabled=false;ui.reset.disabled=true;Gestures.reset(gesture);showHandPoint(null,'');updateQuickAction();state(tracking?'ready':'loading',tracking?'配管を配置できます':'空間を認識中');info('＋を壁に向けて再配置してください。');if(started&&!tracking&&!fatalError)waitForTracking();}
 function placeModel(force=false){
  if((!tracking&&!force)||!camera||!anchor||fatalError||!started){info('追跡が安定してから配置してください。');return;}
  // Tracking comes from XR8; the approximate wall target is 1.5m along the view ray.
  // This is intentionally not presented as actual vertical-plane detection.
  camera.updateMatrixWorld(true);
- const forward=new THREE.Vector3(0,0,-1).applyQuaternion(camera.quaternion).normalize();
+ const forward=Spatial.centerRay(THREE,camera,inverseProjection);
  const flat=new THREE.Vector3(forward.x,0,forward.z);
  if(flat.length()<.2){info('壁の方向にスマホを向けてください。');return;}
  flat.normalize();
@@ -332,11 +335,14 @@ function placeModel(force=false){
  ui.reticle.classList.add('is-placed');ui.distance.disabled=true;ui.height.disabled=true;ui.scale.disabled=false;ui.presetExplore.disabled=true;ui.presetOverview.disabled=true;
  poseOrigin=camera.position.clone();poseRotation=camera.quaternion.clone();
  lastPoseDisplay=0;
+ placementFrame.capture(anchor);
+ debug?.mark('placement',{forced:force,distance:Number(ui.distance.value),height:Number(ui.height.value),scale:anchor.scale.x,
+  position:anchor.position.toArray(),rotation:anchor.quaternion.toArray(),worldMatrix:anchor.matrixWorld.toArray()});
  forcedPlacement=force;clearTimeout(trackingTimeout);
  modelReady=true;ui.stage.classList.add('ar-placed');ui.reset.disabled=false;
  Gestures.reset(gesture);updateQuickAction();
- ui.hand.textContent=landmarker?'手認識が有効です。バルブの前でピンチしてください。':'手認識を準備しています…';
- handStatus(landmarker?'ready':'idle',landmarker?'手認識：準備完了。バルブへ手を向けてください。':'手認識：モデルを読み込み中');
+ ui.hand.textContent=debug?.handsOff?'診断中は手認識を停止しています。':landmarker?'手認識が有効です。バルブの前でピンチしてください。':'手認識を準備しています…';
+ handStatus(landmarker?'ready':'idle',debug?.handsOff?'手認識：診断用に停止':landmarker?'手認識：準備完了。バルブへ手を向けてください。':'手認識：モデルを読み込み中');
  if(video&&!landmarker&&!loadingHand)initializeHandTracking();
  if(video&&!handTimer)scheduleHandSampling();
  state('ready',forcedPlacement&&!tracking?'手動配置（空間追跡の安定待ち）':'配管を配置しました');
@@ -366,7 +372,7 @@ function handleGesture(result){
  if(result.kind==='hover'){ui.hand.textContent=`V-0${result.index+1} に手をかざし中：${Math.round(result.progress*100)}%`;handStatus('tracking',`V-0${result.index+1} にかざし中 ${Math.round(result.progress*100)}%`);}
 }
 async function initializeHandTracking(){
- if(loadingHand||landmarker||!video)return;
+ if(debug?.handsOff||loadingHand||landmarker||!video)return;
  const generation=handGeneration;
  loadingHand=true;handInitFailed=false;ui.handRetry.style.display='none';
  ui.handFailureDetails.hidden=true;ui.handFailureDetails.textContent='';
@@ -416,6 +422,7 @@ function sampleHand(){
   const measure=performance.now();
   const detections=landmarker.detectForVideo(video,now),landmarks=detections?.landmarks?.[0];
   const cost=performance.now()-measure;
+  debug?.inference(cost,video.currentTime,Boolean(landmarks));
   slowFrames=cost>110?Math.min(3,slowFrames+1):Math.max(0,slowFrames-1);
   const delay=slowFrames>=3?550:clamp(Math.ceil(cost*5),125,550);
   if(handSampleDelay!==delay){
@@ -440,11 +447,11 @@ function pipePipelineModule(){return {
  onStart:()=>{
   releaseAnchorResources();
   modelReady=false;forcedPlacement=false;tracking=false;trackingSlow=false;
-  poseOrigin=null;poseRotation=null;lastPoseDisplay=0;
+  poseOrigin=null;poseRotation=null;lastPoseDisplay=0;placementFrame.clear();
+  debug?.mark('session-start',{engine:window.XR8.version?.(),scale:debug?.scale??'absolute'});
   trackingGate.good=0;trackingGate.bad=0;trackingGate.stable=false;
   const xrscene=window.XR8.Threejs.xrScene();scene=xrscene.scene;camera=xrscene.camera;
-  // XR8 requires a nonzero initial camera height for positional tracking.
-  // This is an initial origin estimate, not a measured device height.
+  // Initial responsive origin and orientation. Absolute mode estimates its own height.
   camera.position.set(0,1.6,0);
   camera.updateMatrixWorld(true);
   disposeHandOcclusion();
@@ -460,7 +467,7 @@ function pipePipelineModule(){return {
   const light=new THREE.DirectionalLight(0xffffff,1.5);light.position.set(-1,2,3);
   xrLights=[hemisphere,light];scene.add(...xrLights);
   anchor=new THREE.Group();anchor.name='wallpipe-fixed-world-anchor';anchor.visible=false;scene.add(anchor);
-  window.XR8.XrController.updateCameraProjectionMatrix({origin:camera.position,facing:camera.quaternion});
+  window.XR8.XrController.updateCameraProjectionMatrix(initialOrigin());
   buildNetwork();state('loading','空間を認識中');info('模様のある床や家具をゆっくり映してください。');updateQuickAction();
  },
  onAttach:({video:sourceVideo,stream:sourceStream})=>{
@@ -480,6 +487,7 @@ function pipePipelineModule(){return {
   try{landmarker?.close?.();}catch{}
   landmarker=null;
   if(ownedVideo){ownedVideo.pause();ownedVideo.srcObject=null;ownedVideo=null;}
+  debug?.mark('session-end');
   video=null;tracking=false;TrackingGate.reset(trackingGate);
   releaseAnchorResources();
   for(const light of xrLights)light.removeFromParent();
@@ -495,19 +503,27 @@ function pipePipelineModule(){return {
  onDeviceOrientationChange:invalidateHandCoordinates,
  onCanvasSizeChange:invalidateHandCoordinates,
  onVideoSizeChange:invalidateHandCoordinates,
- onUpdate:({processCpuResult})=>{
+ onUpdate:({processCpuResult,frameStartResult})=>{
   if(fatalError)return;
   const reality=processCpuResult?.reality;
-  if(camera)syncWorldPosition(reality);
+  // Threejs.pipelineModule applies the SDK's translation, rotation and intrinsics
+  // before this callback. Keep the SDK's view and video in the same frame.
+  const now=performance.now();
+  if(camera)updatePoseReadout(reality,now);
   const status=reality?.trackingStatus||'INITIALIZING';
   const reason=reality?.trackingReason||'UNSPECIFIED';
-  const stable=TrackingGate.update(trackingGate,status);
+  const poseValid=Spatial.validFrame(reality);
+  const stable=TrackingGate.update(trackingGate,poseValid?status:'INITIALIZING');
+  if(debug&&camera){
+   camera.updateMatrixWorld(true);
+   debug.frame({now,frameStartResult,reality,camera,anchor,placementFrame,stable,video,maskVisible:Boolean(handDepthMask?.mesh.visible)});
+  }
   if(stable!==tracking||status!==lastTracking||reason!==lastReason){
    const lostTracking=tracking&&!stable;
    tracking=stable;lastTracking=status;lastReason=reason;
    if(tracking){trackingSlow=false;clearTimeout(trackingTimeout);}
    else if(lostTracking&&!modelReady)waitForTracking();
-   ui.trackingDetails.textContent=tracking?'追跡：安定（NORMAL）':status==='NORMAL'?'追跡：安定化中':status==='LIMITED'?`追跡：制限あり（${reason}）`:'追跡：初期化中';
+   ui.trackingDetails.textContent=tracking?'追跡：安定（NORMAL）':status==='NORMAL'?(poseValid?'追跡：安定化中':'追跡：カメラ姿勢を取得中'):status==='LIMITED'?`追跡：制限あり（${reason}）`:'追跡：初期化中';
    ui.rescan.disabled=false;
    if(tracking){
     state('ready',modelReady?'配管を配置しました':'配管を配置できます');
@@ -534,6 +550,7 @@ function pipePipelineModule(){return {
    invalidateHandCoordinates();
   }
  },
+ onRender:()=>debug?.render(camera),
  onCameraStatusChange:({status})=>{
   if(status==='failed')failAR('ブラウザのカメラ権限を確認して再試行してください。3Dプレビューも利用できます。');
   else if(status==='hasVideo'&&!fatalError){ui.trackingDetails.textContent='カメラ映像取得済み。SLAMの初期化を確認中。';updateQuickAction();}
@@ -548,7 +565,7 @@ function startAR(){
  info('許可を求められたら、カメラの利用を許可してください。');
  updateQuickAction();
  try{
-  window.XR8.XrController.configure({disableWorldTracking:false,scale:'absolute'});
+  window.XR8.XrController.configure({disableWorldTracking:false,scale:debug?.scale??'absolute'});
   const modules=[window.XR8.GlTextureRenderer.pipelineModule(),window.XR8.Threejs.pipelineModule(),window.XR8.XrController.pipelineModule()];
   if(window.XRExtras?.FullWindowCanvas?.pipelineModule)modules.push(window.XRExtras.FullWindowCanvas.pipelineModule());
   else ui.trackingDetails.textContent='全画面補正ライブラリを取得できません。再読み込みを試してください。';
@@ -605,7 +622,9 @@ function rescan(){
   trackingSlow=false;
   TrackingGate.reset(trackingGate);tracking=false;resetPlacement();waitForTracking();
   if(typeof window.XR8.XrController.recenter==='function')window.XR8.XrController.recenter();
-  else if(camera)window.XR8.XrController.updateCameraProjectionMatrix({origin:camera.position,facing:camera.quaternion});
+  else window.XR8.XrController.updateCameraProjectionMatrix(initialOrigin());
+  poseOrigin=null;poseRotation=null;lastPoseDisplay=0;
+  debug?.mark('recenter');
   ui.trackingDetails.textContent='追跡を再初期化中。模様のある場所をゆっくり映してください。';
   state('loading','空間を認識中');
   info('模様のある床や家具をゆっくり映してください。');

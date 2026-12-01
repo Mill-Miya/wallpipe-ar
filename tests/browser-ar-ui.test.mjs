@@ -18,10 +18,20 @@ async function installXRFixture(page, supported = true) {
     body:`
       let modules, scene, camera;
       const empty = {pipelineModule:()=>({})};
+      const sdkCamera={
+        name:'threejs',
+        onUpdate({processCpuResult}){
+          const {position,rotation,intrinsics}=processCpuResult.reality;
+          camera.position.copy(position);camera.quaternion.copy(rotation);
+          camera.projectionMatrix.fromArray(intrinsics);
+          camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+          camera.updateMatrixWorld(true);
+        }
+      };
       window.xrRuns = 0; window.xrStops = 0;
       window.XR8 = {
         GlTextureRenderer: empty,
-        Threejs: {...empty, xrScene:()=>({scene,camera})},
+        Threejs: {pipelineModule:()=>sdkCamera, xrScene:()=>({scene,camera})},
         XrController: {...empty, configure(){}, updateCameraProjectionMatrix({origin}){
           window.xrOriginHeight=origin.y;
         }, recenter(){}},
@@ -36,10 +46,16 @@ async function installXRFixture(page, supported = true) {
           window.xrCamera=camera;
           const world=modules.at(-1);
           world.onStart();
-          window.xrTrack=()=>{for(let i=0;i<10;i++)world.onUpdate({processCpuResult:{reality:{trackingStatus:'NORMAL',position:{x:0,y:1.6,z:0}}}});};
-          window.xrLose=()=>{for(let i=0;i<3;i++)world.onUpdate({processCpuResult:{reality:{trackingStatus:'LIMITED',position:{x:3,y:1.6,z:0}}}});};
+          const baseProjection=camera.projectionMatrix.toArray();
+          const basePose={x:0,y:1.6,z:0}, identity={x:0,y:0,z:0,w:1};
+          window.xrMove=(position=basePose,rotation=identity,intrinsics=baseProjection,trackingStatus='NORMAL')=>{
+            const frame={processCpuResult:{reality:{trackingStatus,position,rotation,intrinsics}}};
+            for(const module of modules)module.onUpdate?.(frame);
+            for(const module of modules)module.onRender?.(frame);
+          };
+          window.xrTrack=()=>{for(let i=0;i<10;i++)window.xrMove();};
+          window.xrLose=()=>{for(let i=0;i<3;i++)window.xrMove({x:3,y:1.6,z:0},identity,baseProjection,'LIMITED');};
           window.xrDetach=()=>world.onDetach();
-          window.xrMove=(position)=>world.onUpdate({processCpuResult:{reality:{trackingStatus:'NORMAL',position}}});
           window.xrFail=()=>world.onCameraStatusChange({status:'failed'});
         },
         stop(){ window.xrStops++; window.xrDetach(); }
@@ -151,26 +167,59 @@ for (const [width,height] of [[1440,900],[820,1180],[768,1024],[390,844],[320,56
     await verify('placed',true);
     const worldInvariant=await page.evaluate(()=>{
       const anchor=window.xrScene.getObjectByName('wallpipe-fixed-world-anchor');
-      const camera=window.xrCamera;
+      const camera=window.xrCamera, {Vector3,Euler,Quaternion,Matrix4,PerspectiveCamera}=THREE;
       anchor.updateMatrixWorld(true);
       const before=anchor.matrixWorld.toArray();
       const original=camera.position.clone();
-      const target=anchor.getWorldPosition(new THREE.Vector3());
+      const target=anchor.getWorldPosition(new Vector3());
       const front=target.clone().project(camera);
-      // Inject translation through the SDK callback. The app must apply it.
-      window.xrMove({x:original.x+1,y:original.y,z:original.z});
-      const sdkApplied=camera.position.x===original.x+1;
-      camera.rotation.y=Math.PI;
-      camera.updateMatrixWorld(true);
+      const frontSize=target.clone().add(new Vector3(.1,0,0)).project(camera).x-front.x;
+      const rotation=new Quaternion().setFromEuler(new Euler(.23,-.35,.18));
+      window.xrMove(original,rotation);
+      const pureRotation=camera.position.equals(original)&&camera.quaternion.angleTo(rotation)<1e-6;
+      window.xrMove(original.clone().add(new Vector3(.5,0,0)));
+      const side=target.clone().project(camera);
+      const lateral=side.x<front.x-.1&&Math.abs(side.y-front.y)<1e-6&&camera.quaternion.angleTo(new Quaternion())<1e-6;
+      window.xrMove(original.clone().add(new Vector3(0,.5,0)));
+      const vertical=target.clone().project(camera).y<front.y-.1;
+      window.xrMove(original.clone().add(new Vector3(0,0,-.5)));
+      const near=target.clone().add(new Vector3(.1,0,0)).project(camera).x-target.clone().project(camera).x;
+      window.xrMove(original.clone().add(new Vector3(0,0,.5)));
+      const far=target.clone().add(new Vector3(.1,0,0)).project(camera).x-target.clone().project(camera).x;
+      const faces=[];
+      const projectors=[];
+      for(const offset of [[1,0,0],[0,0,-1],[0,1,0],[0,-1,0]]){
+       const direction=new Vector3(...offset);
+       const observer=target.clone().add(direction);
+       const view=new PerspectiveCamera();
+       if(direction.y)view.up.set(0,0,1);
+       view.position.copy(observer);view.lookAt(target);view.updateMatrixWorld(true);
+       window.xrMove(observer,view.quaternion);
+       faces.push(camera.position.clone().sub(target).normalize().dot(direction)>.999&&
+        Math.hypot(target.clone().project(camera).x,target.clone().project(camera).y)<1e-6);
+       projectors.push(new Vector3(.2,0,.1).applyMatrix4(anchor.matrixWorld).project(camera).toArray());
+      }
+      window.xrMove(original);
+      const returned=target.clone().project(camera).distanceTo(front)<1e-6;
       anchor.updateMatrixWorld(true);
-      const rear=target.clone().project(camera);
       const after=anchor.matrixWorld.toArray();
-      camera.position.copy(original);camera.rotation.set(0,0,0);camera.updateMatrixWorld(true);
-      return {before,after,sdkApplied,projectionChanged:front.distanceTo(rear)>0.1};
+      const intrinsics=camera.projectionMatrix.toArray();intrinsics[8]=.23;intrinsics[9]=-.17;
+      window.xrMove(original,new Quaternion(),intrinsics);
+      const ray=window.WallPipeSpatialPose.centerRay(THREE,camera,new Matrix4());
+      const center=original.clone().addScaledVector(ray,1.3).project(camera);
+      const reticle=Math.hypot(center.x,center.y)<1e-6;
+      const placement=window.WallPipeSpatialPose.createPlacementFrame(THREE);
+      placement.capture(anchor);
+      const relative=placement.relativeTo(camera);
+      const relativeOK=Math.abs(Math.hypot(...relative.position)-target.distanceTo(original))<1e-6;
+      window.xrMove(original);
+      return {before,after,pureRotation,lateral,vertical,nearFar:near>frontSize&&frontSize>far,
+       faces,uniqueViews:new Set(projectors.map(value=>JSON.stringify(value))).size,returned,reticle,relativeOK};
     });
-    assert.deepEqual(worldInvariant.before,worldInvariant.after,'Moving and turning the camera must preserve world anchor coordinates');
-    assert(worldInvariant.sdkApplied,'SDK translation must reach the rendering camera');
-    assert(worldInvariant.projectionChanged,'Camera motion must change the projected view');
+    assert.deepEqual(worldInvariant.before,worldInvariant.after,'6DoF may change only the observer');
+    for(const behavior of ['pureRotation','lateral','vertical','nearFar','returned','reticle','relativeOK'])
+      assert(worldInvariant[behavior],behavior);
+    assert(worldInvariant.faces.every(Boolean)&&worldInvariant.uniqueViews===4,'Correct side, rear, top and bottom views');
     if(width===390){
       const recovery=await page.evaluate(()=>{
         const anchor=window.xrScene.getObjectByName('wallpipe-fixed-world-anchor');

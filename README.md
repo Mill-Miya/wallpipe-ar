@@ -1,3 +1,7 @@
+## v0.10.2 — Spatial Stability Update 候補版
+
+SDKの描画カメラに位置・姿勢・投影を一本化し、配置時の照準をSDK投影に合わせました。[空間固定の設計・比較・iPhone試験手順](docs/spatial-v0102.md)。実空間での精度はiPhone Safariで確認待ちです。
+
 ## v0.10.0 — Quality Update
 
 8th Wallによる空間配置と、MediaPipe・タップ・スライダーによるバルブ操作を備えた版です。手の遮蔽と操作の安定性、給水の継手と末端の流れ、GLBの質感、再生成・終了時の処理を改善しました。Chromiumでの描画比較と性能測定は [品質監査](docs/quality-v010.md)、変更点は [変更履歴](CHANGELOG.md) にまとめています。iPhone Safari実機での空間追跡・手認識・性能は確認待ちです。

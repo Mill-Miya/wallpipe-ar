@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.10.2 — Spatial Stability Update 候補版
+
+- XRカメラの位置の二重更新を廃止し、配置時の照準をSDKの投影へ合わせた。
+- 配置点基準の6DoF診断と、実機向けの検証手順を追加。
+- iPhone Safariでの並進・復帰精度は確認待ち。[品質監査](docs/spatial-v0102.md)
+
 ## v0.10.0 — Quality Update (2026-12-01)
 
 - 空間追跡喪失時の配管表示、追跡復帰、カメラ終了時の資源解放を改善。
