@@ -29,6 +29,11 @@ on:
       - 'tests/browser-xray-cutaway.test.mjs'
       - 'tests/xray-cutaway-fixture.html'
       - '.github/workflows/browser-preview-qa.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'js/spatial-*.js'
+      - 'tests/spatial-pose.test.cjs'
   workflow_dispatch:
 permissions:
   contents: read

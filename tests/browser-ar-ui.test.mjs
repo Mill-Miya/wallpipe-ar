@@ -234,6 +234,35 @@ for (const [width,height] of [[1440,900],[820,1180],[768,1024],[390,844],[320,56
         return {resized,hidden,restored:anchor.visible&&anchor.position.toArray().every((v,i)=>v===origin[i])};
       });
       assert.deepEqual(recovery,{resized:true,hidden:true,restored:true});
+      const pixels=await page.evaluate(()=>{
+        const renderer=new THREE.WebGLRenderer({antialias:false,preserveDrawingBuffer:true});
+        renderer.setSize(120,120);
+        const probeScene=new THREE.Scene();
+        const materials=[0xff0000,0x00ff00,0x0000ff,0xffff00,0xff00ff,0x00ffff]
+          .map(color=>new THREE.MeshBasicMaterial({color}));
+        const probe=new THREE.Mesh(new THREE.BoxGeometry(.2,.2,.2),materials);
+        const anchor=window.xrScene.getObjectByName('wallpipe-fixed-world-anchor');
+        probe.position.copy(anchor.position);
+        probeScene.add(probe);
+        const camera=window.xrCamera;
+        const start=camera.position.clone(),startRotation=camera.quaternion.clone();
+        const gl=renderer.getContext(),pixel=new Uint8Array(4),results=[];
+        for(const [x,y,z] of [[0,0,1],[1,0,0],[0,0,-1],[0,1,0],[0,-1,0]]){
+          const aim=new THREE.PerspectiveCamera();
+          if(y)aim.up.set(0,0,1);
+          aim.position.copy(probe.position).add(new THREE.Vector3(x,y,z));aim.lookAt(probe.position);
+          window.xrMove(aim.position,aim.quaternion);
+          renderer.render(probeScene,camera);gl.readPixels(60,60,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
+          results.push(Array.from(pixel.slice(0,3)));
+        }
+        window.xrMove(start,startRotation);
+        probe.geometry.dispose();
+        for(const material of materials)material.dispose();
+        renderer.dispose();
+        return results;
+      });
+      assert.deepEqual(pixels,[[255,0,255],[255,0,0],[0,255,255],[0,0,255],[255,255,0]],
+        'WebGL draws different physical faces from front, side, rear, high and low positions');
     }
     assert.equal(await page.locator('#valveControls').isVisible(),true);
     await page.locator('#toggle').click();
