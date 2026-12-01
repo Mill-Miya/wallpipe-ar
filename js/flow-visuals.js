@@ -39,19 +39,20 @@
     visible:mode==='water'&&flow>1e-5,
     length:0.09+0.27*clamp(strength,0,1.2),
     width:0.60+0.55*clamp(strength,0,1.2),
-    opacity:0.40+0.28*clamp(strength,0,1.2)
+    opacity:0.32+0.26*clamp(strength,0,1.2)
    });
   });
  }
- function create({THREE,network,parent,point,mode='water',baseColor=0x2b8ea1,baseline}={}){
+ function create({THREE,network,parent,point,mode='water',baseColor=0x2b8ea1,baseline,layout:providedLayout}={}){
   if(!THREE||!network||!parent||typeof point!=='function')throw new Error('Flow visuals need Three.js, a network and a 3D anchor');
   const descriptors=describeOutlets(network);
   const ref=Array.isArray(baseline)?baseline:descriptors.map(()=>1);
   if(ref.length!==descriptors.length)throw new Error('Baseline must match terminal count');
   // Use the very same fitting plan as the authored GLB pipes. Raw node-to-node
   // cylinders would pass through the curved elbows instead of following them.
-  const layout=mode==='water'?globalThis.WallPipePipeLayout?.plan(network):null;
+  const layout=mode==='water'?(providedLayout??globalThis.WallPipePipeLayout?.plan(network)):null;
   if(mode==='water'&&!layout)throw new Error('Water flow requires the authored pipe layout planner');
+  const fittings=layout?new Map(layout.fittings.map(fitting=>[fitting.nodeId,fitting])):null;
   const spans=layout?new Map(layout.spans.map(span=>[span.edgeId,span])):null;
   const root=new THREE.Group();root.name='wallpipe-flow-bars-and-outlets';
   parent.add(root);
@@ -66,9 +67,14 @@
   const fluidMat=mode==='water'?new THREE.MeshBasicMaterial({
    color:0x32c6e9,transparent:true,opacity:.32,depthWrite:false,depthTest:true,side:THREE.DoubleSide
   }):null;
-  const waterColor=mode==='water'?0x48bfe0:baseColor;
+  const waterColor=mode==='water'?0x399fbe:baseColor;
   const streakMat=new THREE.MeshBasicMaterial({color:0xc8f3fb,transparent:true,opacity:.84,depthWrite:false,side:THREE.DoubleSide});
-  const barMarkers=[],coreMarkers=[],bendMarkers=[],bendGeometries=[];
+  // Closed fluid meshes can blend both faces in one pass. Depth testing still
+  // respects the hand prepass and opaque pipe shells.
+  for(const material of [pathMat,fluidMat,streakMat])if(material)material.forceSinglePass=true;
+  const barMarkers=[],coreMarkers=[],bendMarkers=[],fittingCores=[],bendGeometries=[];
+  const coreWidth=r=>Math.min(.014,r*.42);
+  const isFlowing=edge=>Number.isFinite(edge.flow)&&Math.abs(edge.flow)>0.0001;
   const up=new THREE.Vector3(0,1,0);
   for(const edge of network.edges){
    const span=spans?.get(edge.id);
@@ -86,6 +92,7 @@
    marker.scale.y=mode==='water'
     ?Math.min(.075,Math.max(.006,length*.21),length*.60)
     :Math.min(.10,Math.max(.025,length*.24));
+   if(mode==='water')marker.scale.x=marker.scale.z=coreWidth(r)/.010;
    marker.visible=false;root.add(marker);
    barMarkers.push({edge,a,b,length,mesh:marker});
    if(fluidGeo&&edge.valveIndex<0){
@@ -93,7 +100,7 @@
     core.name='flow-core-'+edge.id;
     core.quaternion.setFromUnitVectors(up,difference.clone().normalize());
     core.position.copy(a).lerp(b,.5);
-    core.scale.y=length;
+    core.scale.set(coreWidth(r)/.010,length,coreWidth(r)/.010);
     core.renderOrder=3;
     core.visible=false;root.add(core);
     coreMarkers.push({edge,a,b,length,mesh:core});
@@ -120,8 +127,32 @@
     }
    }
    for(const f of layout.fittings){
-    if(f.type!=='elbow')continue;
-    const adjacent=network.edges.find(e=>e.id===f.portIds[0]);
+    if(f.type!=='elbow'){
+     const node=point(network.nodes[f.nodeId]);
+     const terminal=descriptors.find(outlet=>outlet.nodeId===f.nodeId);
+     if(terminal){
+      const {x,y,z}=terminal.direction;
+      node.addScaledVector(new THREE.Vector3(x,y,z),f.shoulder);
+     }
+     for(const edgeId of f.portIds){
+      const edge=network.edges[edgeId],span=spans.get(edgeId);
+      if(!span)continue;
+      const end=edge.a===f.nodeId?span.a:span.b;
+      const tip=new THREE.Vector3(end.x,end.y,end.z);
+      const delta=new THREE.Vector3().subVectors(tip,node),length=delta.length();
+      if(length<.0001)continue;
+      const core=new THREE.Mesh(fluidGeo,fluidMat);
+      core.name='flow-fitting-port-'+f.nodeId+'-'+edgeId;
+      core.position.copy(node).lerp(tip,.5);
+      core.quaternion.setFromUnitVectors(up,delta.normalize());
+      const width=coreWidth(span.r)/.010;
+      core.scale.set(width,length,width);
+      core.renderOrder=3;core.visible=false;root.add(core);
+      fittingCores.push({edge,mesh:core});
+     }
+     continue;
+    }
+    const adjacent=network.edges[f.portIds[0]];
     if(!adjacent)continue;
     const n=point(network.nodes[f.nodeId]);
     const x=new THREE.Vector3(f.x.x,-f.x.y,0);
@@ -129,7 +160,7 @@
     const radius=f.shoulder,center=n.clone()
      .addScaledVector(x,-radius).addScaledVector(y,radius);
     const curve=new ElbowCurve(center,x,y,radius);
-    const geometry=new THREE.TubeGeometry(curve,20,.010,10,false);
+    const geometry=new THREE.TubeGeometry(curve,20,coreWidth(f.r),10,false);
     bendGeometries.push(geometry);
     const core=new THREE.Mesh(geometry,fluidMat);
     core.name='flow-elbow-core-'+f.nodeId;
@@ -145,40 +176,53 @@
   const outlets=[];
   if(mode==='water'){
    for(const d of descriptors){
-    // Place the jet just beyond the terminal flange along its last pipe's
-    // outward direction. The local -Y axis points out of the nozzle.
+    // Start on the fitting exit. The local -Y axis points out of the nozzle.
     const direction=new THREE.Vector3(d.direction.x,d.direction.y,d.direction.z);
-    const p=point(network.nodes[d.nodeId],.06).addScaledVector(direction,.019);
+    const nozzle=fittings.get(d.nodeId);
+    const p=point(network.nodes[d.nodeId],.06).addScaledVector(direction,nozzle?.shoulder??0);
+    const radius=spans.get(d.outletEdgeId)?.r??.024;
+    const nozzleScale=Math.min(1,radius*.69/(.015*1.15));
     const group=new THREE.Group();group.name='water-outlet-'+d.index;
     group.position.copy(p);
     group.quaternion.setFromUnitVectors(new THREE.Vector3(0,-1,0),direction);
     root.add(group);
     const jetMat=new THREE.MeshBasicMaterial({color:waterColor,transparent:true,opacity:.65,depthWrite:false,side:THREE.DoubleSide});
+    jetMat.side=THREE.FrontSide;
     const column=new THREE.Mesh(jetGeo,jetMat);column.name='water-column-'+d.index;column.renderOrder=6;group.add(column);
     const streaks=[];
     for(let i=0;i<2;i++){
      const stripe=new THREE.Mesh(streakGeo,streakMat);
      stripe.name='water-highlight-'+d.index+'-'+i;
      stripe.renderOrder=7;
-     stripe.position.z=.013;
+     stripe.position.z=(i===0?.006:-.006)*nozzleScale;
+     stripe.scale.x=stripe.scale.z=nozzleScale;
      stripe.scale.y=.041;
      group.add(stripe);streaks.push(stripe);
     }
     group.visible=false;
-    outlets.push({index:d.index,valveIndex:d.valveIndex,group,column,streaks,material:jetMat,length:.12,strength:0});
+    outlets.push({index:d.index,valveIndex:d.valveIndex,group,column,streaks,material:jetMat,nozzleScale,length:.12,strength:0});
    }
   }
+  const bendTangent=new THREE.Vector3();
   let active=true,lastStates=outletStates({terminalFlows:ref.map(()=>0)},ref,mode);
+  function updateVisibility(){
+   for(const entries of [coreMarkers,fittingCores,barMarkers]){
+    for(const entry of entries)entry.mesh.visible=isFlowing(entry.edge);
+   }
+   for(const elbow of bendMarkers)elbow.core.visible=elbow.mesh.visible=isFlowing(elbow.edge);
+  }
+  updateVisibility();
   function sync(summary){
    if(!active)return [];
    const states=outletStates(summary,ref,mode);
    lastStates=states;
+  updateVisibility();
    for(const o of outlets){
     const state=states[o.index];
     o.group.visible=state.visible;
     o.length=state.length;
     o.strength=state.strength;
-    o.column.scale.set(state.width,state.length,state.width);
+    o.column.scale.set(state.width*o.nozzleScale,state.length,state.width*o.nozzleScale);
     o.column.position.y=-state.length*.5;
     o.material.opacity=state.opacity;
    }
@@ -187,14 +231,9 @@
   function animate(now){
    if(!active)return;
    const t=Number.isFinite(now)?now*.001:0;
-   for(const entry of coreMarkers){
-    const flow=entry.edge.flow;
-    entry.mesh.visible=Number.isFinite(flow)&&Math.abs(flow)>0.0001;
-   }
    for(const entry of barMarkers){
-    const flow=entry.edge.flow;
-    entry.mesh.visible=Number.isFinite(flow)&&Math.abs(flow)>0.0001;
     if(!entry.mesh.visible)continue;
+    const flow=entry.edge.flow;
     const speed=clamp(.28+Math.sqrt(Math.abs(flow))*1.5,.28,1.4);
     const progress=((t*speed+entry.edge.id*.213)%1+1)%1;
     const forward=flow>=0?progress:1-progress;
@@ -205,10 +244,8 @@
     }else entry.mesh.position.copy(entry.a).lerp(entry.b,forward);
    }
    for(const elbow of bendMarkers){
+    if(!elbow.mesh.visible)continue;
     const flow=elbow.edge.flow;
-    const live=Number.isFinite(flow)&&Math.abs(flow)>0.0001;
-    elbow.core.visible=live;elbow.mesh.visible=live;
-    if(!live)continue;
     const speed=clamp(.28+Math.sqrt(Math.abs(flow))*1.5,.28,1.4);
     const progress=((t*speed+elbow.nodeId*.217)%1+1)%1;
     // The route is built from port 0 to port 1. Derive the solver direction
@@ -216,8 +253,8 @@
     const enters=elbow.edge.b===elbow.nodeId?flow>0:flow<0;
     const pad=Math.min(.42,(elbow.mesh.scale.y*.5+.001)/(Math.PI/2*elbow.radius));
     const u=pad+(1-2*pad)*(enters?progress:1-progress);
-    elbow.mesh.position.copy(elbow.curve.getPoint(u));
-    elbow.mesh.quaternion.setFromUnitVectors(up,elbow.curve.getTangentAt(u));
+    elbow.curve.getPoint(u,elbow.mesh.position);
+    elbow.mesh.quaternion.setFromUnitVectors(up,elbow.curve.getTangentAt(u,bendTangent));
    }
    for(const outlet of outlets){
     if(!outlet.group.visible)continue;
@@ -225,8 +262,9 @@
     for(let i=0;i<outlet.streaks.length;i++){
      const stripe=outlet.streaks[i];
      const p=((t*speed+i*.50)%1+1)%1;
-     stripe.position.y=-.022-outlet.length*p;
-     stripe.scale.y=Math.min(.045,outlet.length*.24);
+     const length=Math.min(.045,outlet.length*.24);
+     stripe.position.y=-length*.5-(outlet.length-length)*p;
+     stripe.scale.y=length;
     }
    }
   }
@@ -234,14 +272,14 @@
    if(!active)return;active=false;
    root.parent?.remove(root);
    for(const entry of barMarkers)entry.mesh.visible=false;
-   for(const entry of coreMarkers)entry.mesh.visible=false;
+   for(const entry of [...coreMarkers,...fittingCores])entry.mesh.visible=false;
    for(const entry of bendMarkers){entry.core.visible=false;entry.mesh.visible=false;}
    for(const o of outlets)o.group.visible=false;
    for(const g of [barGeo,fluidGeo,jetGeo,streakGeo,...bendGeometries])g?.dispose();
    for(const m of [pathMat,fluidMat,streakMat,...outlets.map(o=>o.material)])m?.dispose();
   }
   return Object.freeze({
-   root,barMarkers,coreMarkers,bendMarkers,outlets,descriptors,baseline:[...ref],
+   root,barMarkers,coreMarkers,bendMarkers,fittingCores,outlets,descriptors,baseline:[...ref],
    sync,animate,dispose,getStates:()=>lastStates
   });
  }

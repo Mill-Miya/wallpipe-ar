@@ -9,7 +9,7 @@
  root.WallPipeHandDepthMask=api;
 })(typeof window!=='undefined'?window:globalThis,function(){
  'use strict';
- const PALM=[0,1,2,5,9,13,17];
+ const PALM=[1,2,5,9,13,17];
  const CHAINS=[[1,2,3,4],[5,6,7,8],[9,10,11,12],[13,14,15,16],[17,18,19,20]];
  const clamp=(x,min,max)=>Math.min(max,Math.max(min,x));
  function validLandmarks(points){
@@ -18,8 +18,10 @@
  function getHandShape(points){
   if(!validLandmarks(points))return null;
   const width=Math.hypot(points[5].x-points[17].x,points[5].y-points[17].y);
-  if(!(width>8&&width<2000))return null;
-  return {width,radius:clamp(width*.115,5,26)};
+  const length=Math.hypot(points[0].x-points[9].x,points[0].y-points[9].y);
+  const size=Math.max(width,length*.72);
+  if(!(size>8&&size<2000))return null;
+  return {width,radius:clamp(size*.105,2,28)};
  }
  // canvas is used only as a black/white texture. It is never shown on top
  // of the user-facing camera feed and never samples video pixels.
@@ -33,29 +35,36 @@
   if(canvas.height!==h)canvas.height=h;
   const ctx=canvas.getContext('2d',{alpha:false});
   if(!ctx)return false;
-  ctx.setTransform(scale,0,0,scale,0,0);
+  ctx.setTransform(w/rect.width,0,0,h/rect.height,0,0);
   ctx.fillStyle='#000';
   ctx.fillRect(0,0,rect.width,rect.height);
-  const local=p=>({x:p.x-rect.left,y:p.y-rect.top});
+  const mapped=points.map(p=>({x:p.x-rect.left,y:p.y-rect.top}));
+  const wrist=mapped[0],knuckle=mapped[9];
+  const dx=knuckle.x-wrist.x,dy=knuckle.y-wrist.y;
+  const length=Math.hypot(dx,dy)||1;
+  const wristWidth=Math.min(hand.width*.34,length*.30);
+  const wristX=-dy/length*wristWidth,wristY=dx/length*wristWidth;
+  // Choose the side closest to the thumb first. This also handles mirrored hands.
+  const thumb=mapped[1];
+  const sign=(thumb.x-wrist.x)*wristX+(thumb.y-wrist.y)*wristY>=0?1:-1;
   ctx.fillStyle='#fff';
   ctx.beginPath();
-  let a=local(points[PALM[0]]);
-  ctx.moveTo(a.x,a.y);
-  for(let i=1;i<PALM.length;i++){a=local(points[PALM[i]]);ctx.lineTo(a.x,a.y);}
+  ctx.moveTo(wrist.x+sign*wristX,wrist.y+sign*wristY);
+  for(const index of PALM)ctx.lineTo(mapped[index].x,mapped[index].y);
+  ctx.lineTo(wrist.x-sign*wristX,wrist.y-sign*wristY);
   ctx.closePath();ctx.fill();
   ctx.strokeStyle='#fff';ctx.lineCap='round';ctx.lineJoin='round';
+  // Different finger widths and taper preserve gaps at the fingertips.
+  const widths=[1.10,.96,1,.91,.74];
   for(let i=0;i<CHAINS.length;i++){
    const chain=CHAINS[i];
    for(let j=0;j<chain.length-1;j++){
-    const from=local(points[chain[j]]),to=local(points[chain[j+1]]);
-    ctx.lineWidth=2*hand.radius*(i===0?1:1.12)*(1-j*.13);
+    const from=mapped[chain[j]],to=mapped[chain[j+1]];
+    ctx.lineWidth=2*hand.radius*widths[i]*(1-j*.16);
     ctx.beginPath();ctx.moveTo(from.x,from.y);ctx.lineTo(to.x,to.y);ctx.stroke();
    }
-  }
-  ctx.fillStyle='#fff';
-  for(const index of [4,8,12,16,20]){
-   const tip=local(points[index]);
-   ctx.beginPath();ctx.arc(tip.x,tip.y,hand.radius*.76,0,Math.PI*2);ctx.fill();
+   const tip=mapped[chain[3]];
+   ctx.beginPath();ctx.arc(tip.x,tip.y,hand.radius*widths[i]*.68,0,Math.PI*2);ctx.fill();
   }
   return true;
  }
@@ -79,8 +88,14 @@
    transparent:false,side:THREE.DoubleSide,blending:THREE.NoBlending,
    toneMapped:false
   });
+  // The mask is in camera-image coordinates. Its quad stays in clip space
+  // even when the XR SDK changes the projection between inference and render.
+  material.onBeforeCompile=shader=>{
+   shader.vertexShader=shader.vertexShader.replace('#include <project_vertex>',
+    '#include <project_vertex>\ngl_Position=vec4(position.xy,-0.96,1.0);');
+  };
   const geometry=new THREE.BufferGeometry();
-  geometry.setAttribute('position',new THREE.Float32BufferAttribute(new Float32Array(12),3));
+  geometry.setAttribute('position',new THREE.Float32BufferAttribute([-1,-1,0,1,-1,0,-1,1,0,1,1,0],3));
   geometry.setAttribute('uv',new THREE.Float32BufferAttribute([0,0,1,0,0,1,1,1],2));
   geometry.setIndex([0,1,2,2,1,3]);
   const mesh=new THREE.Mesh(geometry,material);
@@ -93,13 +108,6 @@
   function update(points,rect){
    if(disposed)return false;
    if(!drawMask(canvas,points,rect)){mesh.visible=false;return false;}
-   const inverse=camera.projectionMatrix.clone().invert();
-   const verts=quadVertices(inverse,THREE);
-   const pos=geometry.getAttribute('position');
-   verts.forEach((v,i)=>pos.setXYZ(i,v[0],v[1],v[2]));
-   pos.needsUpdate=true;
-   // Camera is the parent, so the geometry follows the actual XR projection
-   // on every update, while always remaining in front of physical pipe meshes.
    texture.needsUpdate=true;
    mesh.visible=true;
    return true;

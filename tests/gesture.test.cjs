@@ -48,3 +48,17 @@ h=gesture.step(dwell,hand(false),hoverValves,o,1401);assert.equal(h.kind,'dwell-
 h=gesture.step(dwell,hand(false),hoverValves,o,2600);assert.notEqual(h.kind,'dwell-toggle');
 h=gesture.step(dwell,null,hoverValves,o,2900);assert.equal(h.kind,'lost');
 console.log('PASS: gesture and fractional valve tests, 234 partial-flow cases');
+
+// Landmark flips should not turn a gripped valve. Small angle noise should
+// not change opening, and an invalid palm must end the current grip.
+const steady=gesture.createState();
+assert.equal(gesture.step(steady,hand(true,0),v,p,0).kind,'grab');
+assert.equal(gesture.step(steady,hand(true,.02),v,p,125).value,p[0]);
+assert.equal(gesture.step(steady,hand(true,Math.PI),v,p,250).value,p[0]);
+const collapsed=hand(true);collapsed[9]=collapsed[0];
+assert.equal(gesture.step(steady,collapsed,v,p,375).kind,'unreliable');
+assert.equal(steady.held,-1);
+assert.equal(gesture.step(steady,hand(true,0,{x:325,y:300}),v,p,500,{gripRadius:65}).kind,'pinch-outside');
+assert.equal(gesture.step(steady,hand(true,0),v,p,625).kind,'pinch-outside','A grip lost during tracking must not acquire another valve');
+assert.equal(gesture.step(steady,hand(false,0),v,p,750).kind,'release');
+assert.equal(gesture.step(steady,hand(true,0),v,p,875).kind,'grab');

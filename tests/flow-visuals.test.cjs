@@ -98,7 +98,9 @@ for(let seed=1;seed<=240;seed++){
  for(let i=0;i<v.outlets.length;i++){
   const t=n.terminals[i],end=point(n.nodes[t.nodeId],.06),o=v.outlets[i];
   assert(Math.abs(o.group.position.x-end.x)<1e-9,'Water jet must align with the L-tail outlet X');
-  assert(Math.abs(o.group.position.y-(end.y-.019))<1e-9,'Water jet starts just beyond the final pipe nozzle');
+  const fitting=pipeLayout.fittings.find(f=>f.nodeId===t.nodeId);
+  assert(fitting,'The terminal pipe must have a fitting');
+  assert(Math.abs(o.group.position.y-(end.y-fitting.shoulder))<1e-9,'Water jet must start at the fitted nozzle exit');
   assert(Math.abs(o.group.position.z-end.z)<1e-9,'Water jet must share the pipe center depth');
   assert.equal(o.group.outletDirection.y,-1,'Water jet must flow out along the last pipe direction');
  }
@@ -109,6 +111,7 @@ for(let seed=1;seed<=240;seed++){
  v.animate(1000);barChecks+=v.barMarkers.filter(m=>m.mesh.visible).length;
  assert(v.coreMarkers.every(c=>c.mesh.visible),'Full flow must fill all pipe interior cores');
  assert(v.bendMarkers.every(c=>c.core.visible&&c.mesh.visible),'Water must flow around each live elbow');
+ assert(v.fittingCores.some(c=>c.mesh.visible),'Water must continue inside the fitting shoulders');
  for(const t of n.terminals){
   assert.equal(v.barMarkers.find(b=>b.edge.id===t.outletEdgeId).mesh.visible,true,'Last elbow tail must show flow while outlet is open');
  }
@@ -135,6 +138,7 @@ for(let seed=1;seed<=240;seed++){
  const zero=Engine.solveFlow(n,[0,0,0]);v.sync(zero);v.animate(1800);
  assert(v.outlets.every(x=>!x.group.visible),'All closed means no water');
  assert(v.coreMarkers.every(c=>!c.mesh.visible),'All closed means no interior flow');
+ assert(v.fittingCores.every(c=>!c.mesh.visible),'Fitting water must disappear when the supply stops');
  assert(v.bendMarkers.every(c=>!c.core.visible&&!c.mesh.visible),'No live elbow pulses when all valves are shut');
  v.dispose();
  assert.equal(parent.children.length,0,'Disposed flow visuals must leave AR anchor');

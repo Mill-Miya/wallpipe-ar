@@ -111,9 +111,9 @@ function basis(x,y){
  if(z.length()<.5)throw new Error('Invalid junction basis');
  return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x,y,z));
 }
-export async function createPipeAssembly(network,{mode='water',scale=.00265,maxSupports=4}={}){
+export async function createPipeAssembly(network,{mode='water',scale=.00265,maxSupports=4,layout}={}){
  const kit=await loadKit();
- const graph=plan(network,scale),root=new THREE.Group();root.name='pipe-authored-assembly';
+ const graph=layout??plan(network,scale),root=new THREE.Group();root.name='pipe-authored-assembly';
  const mats=materials(mode,network.palette),connections=new Map(),cutawayMaterials=[];
  const cutaway=mode==='water'?makeWaterCutaway(root,cutawayMaterials):null;
  const pipeShell=(geo,mat,pos,scale,q)=>cutaway?cutaway.shell(root,geo,mat,pos,scale,q):mesh(root,geo,mat,pos,scale,q);

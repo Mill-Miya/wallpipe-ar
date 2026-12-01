@@ -9,7 +9,23 @@ export function loadValveModel(type){
  if(!TYPES.has(type))return Promise.reject(new Error('Invalid valve type: '+type));
  if(!cache.has(type)){
    const url=new URL('../assets/valves/'+type+'.glb',import.meta.url).href;
-   cache.set(type,loader.loadAsync(url).catch(e=>{cache.delete(type);throw e;}));
+   cache.set(type,loader.loadAsync(url).then(gltf=>{
+    const materials=new Set();
+    gltf.scene.traverse(node=>{
+     if(!node.isMesh)return;
+     if(!node.geometry.getAttribute('normal'))node.geometry.computeVertexNormals();
+     for(const material of [node.material].flat())materials.add(material);
+    });
+    for(const material of materials){
+     // These authored GLBs store normalized sRGB palette values in
+     // baseColorFactor, which glTF normally treats as linear.
+     material.color.convertSRGBToLinear();
+     material.roughness=Math.max(material.roughness,.58);
+     material.metalness=Math.min(material.metalness,.32);
+     material.flatShading=false;
+    }
+    return gltf;
+   }).catch(e=>{cache.delete(type);throw e;}));
  }
  return cache.get(type).then(gltf=>assemble(gltf.scene,type));
 }
@@ -42,4 +58,14 @@ function assemble(template,type){
  root.add(handle);
  if(type==='butterfly')root.add(disc);
  return {root,handle,disc:type==='butterfly'?disc:null};
+}
+export function applyValveOpening({type,handle,disc},opening){
+ if(type==='gate'||type==='control'){
+  handle.rotation.z=(1-opening)*Math.PI*3;
+  handle.position.z=handle.userData.pivotHeight+opening*.018;
+ }else{
+  // The local pipe axis is +Y. The lever starts transverse to it in the GLB.
+  handle.rotation.z=opening*Math.PI*.5;
+  if(disc)disc.rotation.z=handle.rotation.z;
+ }
 }

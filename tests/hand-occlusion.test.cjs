@@ -44,6 +44,6 @@ assert(html.includes('id="handOcclusion"')&&html.includes('id="handOcclusionTogg
 assert(html.includes('js/hand-depth-mask.js'));
 assert(html.includes('value="1.85"')&&html.includes('max="2.60"'));
 assert(app.includes('handDepthMask.update')&&app.includes('clearHandOcclusion()'));
-assert(app.includes('paintHandOcclusion(points)'));
+assert(app.includes('paintHandOcclusion(points,rect)'));
 assert(!app.includes('navigator.mediaDevices.getUserMedia'),'Hand occlusion must reuse the XR camera');
 console.log('PASS: hand contour, camera transform, clear state, optional HUD and initial AR scale');

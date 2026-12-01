@@ -13,12 +13,18 @@
   {name:'jsDelivr',base:'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@'+VERSION},
   {name:'unpkg',base:'https://unpkg.com/@mediapipe/tasks-vision@'+VERSION}
  ];
- function timeout(promise,ms,stage){
+ function timeout(promise,ms,stage,onLateResult){
   if(!(ms>0))return promise;
-  let timeoutId;
+  let timeoutId,expired=false;
+  const guarded=Promise.resolve(promise).then(result=>{
+   if(expired)onLateResult?.(result);
+   return result;
+  });
   return Promise.race([
-   promise,
-   new Promise((_,reject)=>{timeoutId=setTimeout(()=>reject(new Error(stage+' timeout')),ms);})
+   guarded,
+   new Promise((_,reject)=>{
+    timeoutId=setTimeout(()=>{expired=true;reject(new Error(stage+' timeout'));},ms);
+   })
   ]).finally(()=>clearTimeout(timeoutId));
  }
  function getExports(mod){
@@ -55,7 +61,7 @@
       runningMode:'VIDEO',numHands:1,
       minHandDetectionConfidence:.55,minHandPresenceConfidence:.55,minTrackingConfidence:.55
      };
-     const landmarker=await timeout(sdk.HandLandmarker.createFromOptions(vision,options),timeoutMs,'MODEL');
+     const landmarker=await timeout(sdk.HandLandmarker.createFromOptions(vision,options),timeoutMs,'MODEL',late=>late?.close?.());
      if(!landmarker||typeof landmarker.detectForVideo!=='function')throw new Error('Invalid HandLandmarker instance');
      onStage('READY',delegate+'で手認識の準備が完了');
      return {landmarker,provider:provider.name,delegate,version:VERSION};

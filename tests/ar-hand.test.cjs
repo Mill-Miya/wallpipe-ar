@@ -22,8 +22,8 @@ failIfMissing(['XRExtras.FullWindowCanvas.pipelineModule','ui.rescan.addEventLis
 // The new valve silhouettes live in authored, independently generated GLB assets.
 const assetLoader=fs.readFileSync(path.join(root,'js/valve-assets.js'),'utf8');
 const generator=fs.readFileSync(path.join(root,'tools/generate_valves.py'),'utf8');
-failIfMissing(['ValveAssets.loadValveModel','attachAuthoredValve','valveRevision','mount.scale.set(fit.radialScale,fit.axialScale,fit.radialScale)','v.handle.userData.pivotHeight'],app,'Authored valve integration');
-failIfMissing(['GLTFLoader','actuator_','disc_','../assets/valves/','clone()'],assetLoader,'Detailed mesh loader');
+failIfMissing(['ValveAssets.loadValveModel','attachAuthoredValve','valveRevision','mount.scale.set(fit.radialScale,fit.axialScale,fit.radialScale)','ValveAssets.applyValveOpening(v,openings[v.index])'],app,'Authored valve integration');
+failIfMissing(['GLTFLoader','actuator_','disc_','../assets/valves/','clone()','handle.userData.pivotHeight'],assetLoader,'Detailed mesh loader');
 failIfMissing(['revolution(','elliptical_loft(','handwheel(','flange(','for kind in'],generator,'Custom mesh generation');
 assert(!app.includes('function makeValve(i){'),'Do not regress to primitive-only valve bodies');
 assert(page.includes('js/valve-placement.js'),'AR must load the common factory valve mounting contract');
@@ -42,7 +42,7 @@ assert(css.includes('width: 100vw !important')&&css.includes('height: 100dvh !im
 failIfMissing(['id="handHud"','id="placeScale"','id="placeDistance"','value="1.3"','value="1.85"'],page,'AR viewport and hand visibility');
 failIfMissing(['handStatus','ownedVideo.srcObject=sourceStream','anchor.scale.setScalar(Number(ui.scale.value))','ui.scale.disabled=false','lastInference=now'],app,'Hand feed and placement scale');
 const shell=fs.readFileSync(path.join(root,'js/ar-shell.js'),'utf8');
-assert(page.includes('flow-visuals.js?rev=20261118-bend1')&&shell.includes('pipe-assets.js?rev=20261118-bend1')&&/ar-hand\.js\?rev=[^'"]+/.test(shell),'AR assets must bypass stale Safari cache');
+assert(/flow-visuals\.js\?rev=[^'"]+/.test(page)&&/pipe-assets\.js\?rev=[^'"]+/.test(shell)&&/ar-hand\.js\?rev=[^'"]+/.test(shell),'AR assets must bypass stale Safari cache');
 failIfMissing(['id="handOcclusion"','id="handOcclusionToggle"','js/hand-depth-mask.js'],page,'Hand foreground overlay UI');
 assert(css.includes('#preview[data-alert="error"] { display: block; }'),'Asset errors must remain visible after placement');
 assert(app.includes("ui.stage.classList.add('ar-placed')"),'Placed class is set on anchor placement');
@@ -54,7 +54,7 @@ assert(app.includes('else if(trackingSlow)rescan()'),'Quick retry must invoke th
 
 failIfMissing(['js/hand-model-loader.js','id="presetExplore"','id="presetOverview"','id="handFailureDetails"'],page,'Hand loader and AR exploration controls');
 failIfMissing(['HandLoader.load','preferGPU:false','ui.handFailureDetails.textContent','selectViewPreset','anchor.scale.setScalar(Number(ui.scale.value))'],app,'Pinned hand SDK and spatial exploration integration');
-failIfMissing(['HandDepthMask.create','handDepthMask.update','paintHandOcclusion(points)','clearHandOcclusion()','disposeHandOcclusion()'],app,'Hand foreground integration');
+failIfMissing(['HandDepthMask.create','handDepthMask.update','paintHandOcclusion(points,rect)','clearHandOcclusion()','disposeHandOcclusion()'],app,'Hand foreground integration');
 failIfMissing(['goodFrames=10','badFrames=3',"status==='NORMAL'"],trackingGate,'SLAM hysteresis');
 // World placement must be user-triggered: attaching a video alone must not auto-anchor.
 assert(/ui\.quick\.addEventListener\('click',.*if\(tracking\)placeModel\(\)/.test(app));

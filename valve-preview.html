@@ -21,7 +21,7 @@ header{min-height:76px!important;height:auto!important;padding-top:max(8px,env(s
 <script type="module">
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {loadValveModel} from './js/valve-assets.js';
+import {loadValveModel,applyValveOpening} from './js/valve-assets.js?rev=quality1';
 const holder=document.querySelector('.scene'),status=document.querySelector('#status'),range=document.querySelector('#opening'),value=document.querySelector('#openingValue');
 const scene=new THREE.Scene();scene.background=new THREE.Color('#dfe7e2');
 const camera=new THREE.PerspectiveCamera(39,1,.01,20);camera.position.set(.52,-.70,.62);
@@ -41,16 +41,22 @@ const key=new THREE.DirectionalLight(0xffffff,2.0);key.position.set(2,-1,3);scen
 const fill=new THREE.DirectionalLight(0xf5f6ea,.95);fill.position.set(-2,1,1);scene.add(fill);
 const controls=new OrbitControls(camera,renderer.domElement);controls.target.set(0,0,.11);controls.enableDamping=true;controls.minDistance=.35;controls.maxDistance=1.8;controls.update();
 let model=null,revision=0;
-function setOpening(){const opening=Number(range.value)/100;value.textContent=range.value+'%';if(!model)return;const closed=1-opening;
- model.handle.rotation.z=['gate','control'].includes(model.type)?closed*Math.PI*3:closed*Math.PI*.5;
- if(['gate','control'].includes(model.type))model.handle.position.z=model.handle.userData.pivotHeight+opening*.018;
- if(model.disc)model.disc.rotation.z=opening*Math.PI*.5;
+function disposeModel(instance){
+ instance.root.removeFromParent();
+ instance.root.traverse(node=>{
+  if(!node.isMesh)return;
+  node.geometry.dispose();
+  for(const material of [node.material].flat())material.dispose();
+ });
+}
+function setOpening(){const opening=Number(range.value)/100;value.textContent=range.value+'%';if(!model)return;
+ applyValveOpening(model,opening);
 }
 async function switchKind(type){
  const v=++revision;status.textContent='3Dモデルを読み込み中…';
  for(const btn of document.querySelectorAll('[data-kind]'))btn.setAttribute('aria-pressed',String(btn.dataset.kind===type));
- try{const next=await loadValveModel(type);if(v!==revision)return;
- if(model){scene.remove(model.root);model.root.traverse(o=>{if(o.isMesh){o.geometry.dispose();(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>m.dispose());}});}
+ try{const next=await loadValveModel(type);if(v!==revision){disposeModel(next);return;}
+ if(model)disposeModel(model);
  model={...next,type};scene.add(next.root);setOpening();status.textContent='表示準備完了。ドラッグして立体形状を確認できます。';}
  catch(e){if(v!==revision)return;status.textContent='モデルを読み込めませんでした。通信状況を確認してください。';console.error(e);}
 }

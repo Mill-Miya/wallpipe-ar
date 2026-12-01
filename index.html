@@ -8,10 +8,12 @@
 <meta name="description" content="仮想の配管を空間に固定し、手やタップでバルブを操作できるAR実験。">
 <title>WallPipe AR</title>
 <link rel="canonical" href="https://mill-miya.github.io/wallpipe-ar/">
-<link rel="stylesheet" href="./css/ar.css?rev=20261122-ui7">
+<link rel="stylesheet" href="./css/ar.css?rev=quality1">
 <!-- 8th Wall binary: Copyright © 2026 Niantic Spatial, Inc. License: https://github.com/8thwall/engine/blob/main/LICENSE -->
+<template id="xrDependencies">
 <script src="https://cdn.jsdelivr.net/npm/@8thwall/xrextras@1/dist/xrextras.js" defer crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/@8thwall/engine-binary@1/dist/xr.js" async crossorigin="anonymous" data-preload-chunks="slam"></script>
+</template>
 </head>
 <body>
 <div id="stage">
@@ -24,9 +26,9 @@
   <header class="topbar">
     <div class="brand">
       <a class="maker" href="https://mill-miya.github.io/" target="_blank" rel="noopener noreferrer" aria-label="Mill-Miyaのポートフォリオ（新しいタブ）">
-        <img src="./assets/brand/r-logo-black.svg" width="46" height="46" alt="">
+        <picture><source media="(prefers-color-scheme: dark)" srcset="./assets/brand/r-logo-white.svg"><img src="./assets/brand/r-logo-black.svg" width="46" height="46" alt=""></picture>
       </a>
-      <a class="brand-name" href="https://mill-miya.github.io/" target="_blank" rel="noopener noreferrer" aria-label="created by Mill-Miya — ポートフォリオ（新しいタブ）"><h1>WallPipe AR</h1><span>created by Mill-Miya</span></a>
+      <a class="brand-name" href="https://mill-miya.github.io/" target="_blank" rel="noopener noreferrer" aria-label="created by Mill-Miya — ポートフォリオ（新しいタブ）"><h1>WallPipe AR</h1><span>Created by Mill-Miya</span></a>
     </div>
     <a class="return-ar" href="./ar-hand.html">ARへ戻る</a>
     <a class="preview-link" href="./pipe-preview.html" target="_blank" rel="noopener noreferrer" aria-label="配管の3Dプレビュー（新しいタブ）">3Dプレビュー <span aria-hidden="true">↗︎</span></a>
@@ -120,13 +122,13 @@
 </div>
 <script src="./js/piping-engine.js"></script>
 <script src="./js/valve-placement.js"></script>
-<script src="./js/gesture-control.js"></script>
+<script src="./js/gesture-control.js?rev=quality1"></script>
 <script src="./js/hand-screen-map.js"></script>
-<script src="./js/hand-depth-mask.js"></script>
-<script src="./js/flow-visuals.js?rev=20261118-bend1"></script>
-<script src="./js/hand-model-loader.js"></script>
+<script src="./js/hand-depth-mask.js?rev=quality1"></script>
+<script src="./js/flow-visuals.js?rev=quality1"></script>
+<script src="./js/hand-model-loader.js?rev=quality1"></script>
 <script src="./js/tracking-gate.js"></script>
-<script src="./js/ar-shell.js?rev=20261122-ui7" defer></script>
+<script src="./js/ar-shell.js?rev=quality1" defer></script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.1/examples/jsm/"}}</script>
 </body>
 </html>
