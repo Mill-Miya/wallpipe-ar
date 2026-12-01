@@ -1,13 +1,14 @@
 name: WallPipe browser GLB preview QA
 on:
   push:
-    branches: [main]
+    branches: [main, 'spatial/**']
     paths:
       - 'index.html'
       - 'ar-hand.html'
       - 'css/ar.css'
       - 'js/ar-shell.js'
       - 'js/ar-hand.js'
+      - 'js/spatial-*.js'
       - 'assets/brand/r-logo-black.svg'
       - 'tests/browser-ar-ui.test.mjs'
       - 'pipe-preview.html'
@@ -28,6 +29,11 @@ on:
       - 'tests/browser-xray-cutaway.test.mjs'
       - 'tests/xray-cutaway-fixture.html'
       - '.github/workflows/browser-preview-qa.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'js/spatial-*.js'
+      - 'tests/spatial-pose.test.cjs'
   workflow_dispatch:
 permissions:
   contents: read
@@ -42,6 +48,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: JavaScript syntax and existing regression tests
+        run: |
+          for source in js/*.js; do node --check "$source"; done
+          node --test tests/*.cjs tests/site.test.mjs
       - name: Install browser test runtime
         run: |
           npm install --no-save --no-audit --no-fund playwright@1.56.1

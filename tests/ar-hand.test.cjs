@@ -11,7 +11,7 @@ const screenMap=fs.readFileSync(path.join(root,'js/hand-screen-map.js'),'utf8');
 const trackingGate=fs.readFileSync(path.join(root,'js/tracking-gate.js'),'utf8');
 function failIfMissing(strings,body,where){for(const s of strings)assert.ok(body.includes(s),`${where}: missing ${s}`)}
 failIfMissing(['@8thwall/engine-binary@1','three.module.js','js/ar-shell.js','XR Engineライセンス','arCanvas','id="quickAction"'],page,'HTML');
-failIfMissing(['XR8.Threejs.xrScene','XR8.XrController.updateCameraProjectionMatrix','scale:\'absolute\'','onAttach:({video:sourceVideo,stream:sourceStream})','detectForVideo(video,now)','anchor.position.copy','anchor.rotation.set','anchor.localToWorld','Gestures.step','Engine.solveFlow'],app,'AR integration');
+failIfMissing(['XR8.Threejs.xrScene','XR8.XrController.updateCameraProjectionMatrix','scale:debug?.scale??\'absolute\'','onAttach:({video:sourceVideo,stream:sourceStream})','detectForVideo(video,now)','anchor.position.copy','anchor.rotation.set','anchor.localToWorld','Gestures.step','Engine.solveFlow'],app,'AR integration');
 failIfMissing(['id="quickAction"','id="handTransform"','id="handRetry"','js/hand-screen-map.js','js/tracking-gate.js'],page,'Alignment and quick launch');
 failIfMissing(['HandMap.mapLandmarks','TrackingGate.update','addValveLabel','updateQuickAction','onDetach:()=>','video.videoWidth','junctionShape','jointRadius','visibilitychange','handInitFailed'],app,'Tracking, cleanup, and hand alignment');
 assert(app.includes("if(video&&!landmarker&&!loadingHand)initializeHandTracking()"),'Hand model should initialize after placement');

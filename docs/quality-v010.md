@@ -63,3 +63,7 @@ PlaywrightとChromiumを用意し、`node tools/serve-preview.mjs` でサイト�
 - 給水は透視側から管内の流れを表示する。空調・工場は既存の不透明な配管に沿う流れ方向マーカーを維持。流量は簡易モデルの相対値で、壁や実配管を検出する機能はない。SLAMの再局在化が作る位置誤差はブラウザ側から補正できない。
 
 SDKの停止仕様は [XR8.stop()](https://8thwall.org/docs/api/engine/xr8/stop)、座標情報は [XrControllerのパイプライン](https://8thwall.org/docs/api/engine/xrcontroller/pipelinemodule) を参照。
+
+## v0.10.2への追記
+
+iPhone Safariの実機報告では手の遮蔽が改善した一方、追跡がNORMALでも横移動時の配管の位置ずれが残りました。この報告と[空間固定の調査・候補版](spatial-v0102.md)を参照してください。
