@@ -2,7 +2,7 @@ name: v0.10.4 spatial isolation
 on:
   pull_request:
     branches: [main]
-    paths: ['spatial-v0104/**', 'tests/spatial-isolation-v0104.test.mjs']
+    paths: ['spatial-v0104/**', 'tests/spatial-isolation-v0104.test.mjs', '.github/workflows/spatial-isolation-v0104.yml']
   push:
     branches: [main]
     paths: ['spatial-v0104/**', 'tests/spatial-isolation-v0104.test.mjs']
@@ -26,7 +26,7 @@ jobs:
           sleep 2
           node tests/spatial-isolation-v0104.test.mjs
       - name: Confirm the exact public candidate
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || github.head_ref == 'qa/spatial-v0104-live'
         run: |
           curl -fsSL --retry 12 --retry-all-errors --retry-delay 6 'https://mill-miya.github.io/wallpipe-ar/spatial-v0104/?rev=spatial4' | grep 'v0.10.4'
           WALLPIPE_TEST_URL=https://mill-miya.github.io/wallpipe-ar/spatial-v0104/ node tests/spatial-isolation-v0104.test.mjs
