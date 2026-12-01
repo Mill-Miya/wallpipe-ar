@@ -1,0 +1,136 @@
+<!doctype html>
+<!-- Canonical AR shell. After editing, copy index.html to ar-hand.html. -->
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f7f8f4">
+<meta name="description" content="仮想の配管を空間に固定し、手やタップでバルブを操作できるAR実験。">
+<title>WallPipe AR v0.10.8 — 実機試験候補版</title>
+<meta name="robots" content="noindex">
+<link rel="canonical" href="https://mill-miya.github.io/wallpipe-ar/">
+<link rel="stylesheet" href="../css/ar.css?rev=quality1">
+<!-- 8th Wall binary: Copyright © 2026 Niantic Spatial, Inc. License: https://github.com/8thwall/engine/blob/main/LICENSE -->
+<template id="xrDependencies">
+<script src="https://cdn.jsdelivr.net/npm/@8thwall/xrextras@1/dist/xrextras.js" defer crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@8thwall/engine-binary@1/dist/xr.js" async crossorigin="anonymous" data-preload-chunks="slam"></script>
+</template>
+</head>
+<body>
+<div id="stage">
+  <canvas id="arCanvas" aria-label="仮想配管とバルブのAR表示"></canvas>
+  <canvas id="handOcclusion" aria-hidden="true"></canvas>
+</div>
+<div id="targetReticle" aria-hidden="true"></div>
+<div id="pointer" aria-hidden="true"></div>
+<div class="app" id="app" data-phase="loading">
+  <header class="topbar">
+    <div class="brand">
+      <a class="maker" href="https://mill-miya.github.io/" target="_blank" rel="noopener noreferrer" aria-label="Mill-Miyaのポートフォリオ（新しいタブ）">
+        <picture><source media="(prefers-color-scheme: dark)" srcset="../assets/brand/r-logo-white.svg"><img src="../assets/brand/r-logo-black.svg" width="46" height="46" alt=""></picture>
+      </a>
+      <a class="brand-name" href="https://mill-miya.github.io/" target="_blank" rel="noopener noreferrer" aria-label="created by Mill-Miya — ポートフォリオ（新しいタブ）"><h1>WallPipe AR</h1><span>Created by Mill-Miya</span></a>
+    </div>
+    <a class="return-ar" href="./">ARへ戻る</a>
+    <a class="preview-link" href="../pipe-preview.html" target="_blank" rel="noopener noreferrer" aria-label="配管の3Dプレビュー（新しいタブ）">3Dプレビュー <span aria-hidden="true">↗︎</span></a>
+  </header>
+
+  <main class="workspace" aria-label="AR操作" tabindex="-1">
+    <div class="camera-hud">
+      <div id="positionHud" hidden>位置データを待っています</div>
+      <div id="handHud" data-state="idle" aria-hidden="true"></div>
+      <div id="preview" role="status"></div>
+    </div>
+    <div class="console">
+      <div class="dock">
+        <div class="status" data-status="loading" role="status" id="status">
+          <span class="dot" aria-hidden="true"></span><span id="statusText">ARの準備中</span>
+        </div>
+        <p id="info" role="status">カメラを許可して、仮想の配管を空間に配置します。</p>
+        <div class="actions">
+          <button id="quickAction" class="btn primary" type="button" disabled>ARカメラを開始</button>
+          <button id="forcePlace" class="btn" type="button" hidden>認識を待たずに配置</button>
+          <button id="reset" type="button" class="btn" hidden disabled>配置を解除</button>
+          <button id="collapse" class="btn disclosure" type="button" aria-expanded="false" aria-controls="panel">設定と使い方</button>
+        </div>
+        <noscript><p>ARを使うにはJavaScriptを有効にしてください。</p></noscript>
+      </div>
+
+      <section class="panel" id="panel" aria-label="設定と使い方" hidden>
+        <fieldset id="valveControls" class="section" hidden disabled>
+          <legend>バルブ操作</legend>
+          <label for="valveSelect">操作するバルブ</label>
+          <select id="valveSelect"><option value="0">V-01</option></select>
+          <div class="setting"><label for="opening">開度</label><input id="opening" type="range" min="0" max="100" value="100"><output for="opening" id="openingOut">100%</output></div>
+          <button id="toggle" type="button" class="btn">選択したバルブを閉める</button>
+          <div id="flowSummary" class="readout" role="status"></div>
+        </fieldset>
+        <fieldset class="section">
+          <legend>配管の種類</legend>
+          <div class="grid3" role="group" aria-label="設備の種類">
+            <button class="btn" type="button" data-mode="water" aria-pressed="true">給水</button>
+            <button class="btn" type="button" data-mode="air" aria-pressed="false">空調</button>
+            <button class="btn" type="button" data-mode="plant" aria-pressed="false">工場</button>
+          </div>
+          <button id="regen" type="button" class="btn" disabled>配管を再生成</button>
+        </fieldset>
+        <details>
+          <summary>配置・空間認識</summary>
+          <div class="detail-body">
+            <p id="trackingDetails" class="readout">未開始</p>
+            <div class="grid2" role="group" aria-label="観察方法">
+              <button type="button" class="btn" id="presetExplore" aria-pressed="true">近くで探索</button>
+              <button type="button" class="btn" id="presetOverview" aria-pressed="false">全体を確認</button>
+            </div>
+            <div class="setting"><label for="placeDistance">推定距離</label><input id="placeDistance" type="range" min="0.7" max="3.5" value="1.3" step="0.1"><output id="placeDistanceOut" for="placeDistance">1.3m</output></div>
+            <div class="setting"><label for="placeHeight">高さ</label><input id="placeHeight" type="range" min="-0.6" max="0.6" value="0" step="0.05"><output id="placeHeightOut" for="placeHeight">0cm</output></div>
+            <div class="setting"><label for="placeScale">表示倍率</label><input id="placeScale" type="range" min="0.65" max="2.60" value="1.85" step="0.05"><output id="placeScaleOut" for="placeScale">185%</output></div>
+            <p class="note">推定距離と高さは配置前に調整できます。配置後も表示倍率を変更できます。</p>
+            <button id="rescan" type="button" class="btn" disabled>空間認識をやり直す</button>
+          </div>
+        </details>
+        <details>
+          <summary>手認識</summary>
+          <div class="detail-body">
+            <p id="handState" class="readout" role="status">配管を配置すると手認識を準備します。</p>
+            <div id="handFailureDetails" class="note error" role="status" hidden></div>
+            <button type="button" class="btn" id="handRetry" style="display:none">手認識を再試行</button>
+            <label class="check"><input type="checkbox" id="handOcclusionToggle" checked>手に重なる3D描画を隠す（試験）</label>
+            <div class="select-row"><label for="handTransform">指先の位置補正</label><select id="handTransform">
+              <option value="normal">標準</option><option value="mirror">左右反転</option><option value="cw90">右90°回転</option><option value="ccw90">左90°回転</option><option value="rotate180">180°回転</option>
+            </select></div>
+            <p class="note">指先の目印が実際の手からずれるときに補正します。手とバルブの距離や遮蔽の輪郭は、映像から近似します。</p>
+          </div>
+        </details>
+        <details>
+          <summary>使い方と動作環境</summary>
+          <div class="detail-body">
+            <ol>
+              <li>カメラを許可し、模様のある床や家具をゆっくり映します。</li>
+              <li>＋を壁に向けて配管を配置します。実際の壁や壁内の配管は検知しません。</li>
+              <li>バルブをつまんで回すか、手を約1.4秒かざすと操作できます。タップや開度スライダーでも操作できます。</li>
+            </ol>
+            <p class="note">スマートフォン・タブレット向けです。iPhone・iPadはSafariを推奨します。カメラ映像はアプリ独自のサーバーに送信しません。外部SDKと認識モデルの読み込みには通信が必要です。</p>
+            <a class="text-link" href="../valve-preview.html" target="_blank" rel="noopener noreferrer">バルブの3Dプレビュー ↗︎</a>
+            <a class="text-link" href="../spatial-test.html" target="_blank" rel="noopener noreferrer">Apple端末向けの配置テスト（手操作なし） ↗︎</a>
+            <a class="text-link" href="https://github.com/8thwall/engine/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">XR Engineライセンス ↗︎</a>
+            <p class="note">Copyright © 2026 Niantic Spatial, Inc.</p>
+          </div>
+        </details>
+      </section>
+    </div>
+  </main>
+</div>
+<script src="../js/piping-engine.js"></script>
+<script src="../js/valve-placement.js"></script>
+<script src="../js/gesture-control.js?rev=quality1"></script>
+<script src="../js/hand-screen-map.js"></script>
+<script src="../js/hand-depth-mask.js?rev=quality1"></script>
+<script src="../js/flow-visuals.js?rev=quality1"></script>
+<script src="../js/hand-model-loader.js?rev=quality1"></script>
+<script src="../js/tracking-gate.js"></script>
+<script src="./spatial-pose.js?rev=spatial8"></script>
+<script src="./ar-shell.js?rev=spatial8" defer></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.1/examples/jsm/"}}</script>
+</body>
+</html>
