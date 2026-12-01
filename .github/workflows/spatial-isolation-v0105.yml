@@ -1,0 +1,32 @@
+name: v0.10.5 spatial isolation
+on:
+  pull_request:
+    branches: [main]
+    paths: ['spatial-v0105/**', 'tests/spatial-isolation-v0105.test.mjs']
+  push:
+    branches: [main]
+    paths: ['spatial-v0105/**', 'tests/spatial-isolation-v0105.test.mjs']
+permissions:
+  contents: read
+jobs:
+  isolation:
+    runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --no-audit --no-fund playwright@1.56.1
+      - name: Validate translation versus rotation
+        run: |
+          node tools/serve-preview.mjs >/tmp/spatial-web.log 2>&1 &
+          sleep 2
+          node tests/spatial-isolation-v0105.test.mjs
+      - name: Confirm the exact public candidate
+        if: github.event_name == 'push'
+        run: |
+          curl -fsSL --retry 12 --retry-all-errors --retry-delay 6 'https://mill-miya.github.io/wallpipe-ar/spatial-v0105/?rev=spatial5' | grep 'v0.10.5'
+          WALLPIPE_TEST_URL=https://mill-miya.github.io/wallpipe-ar/spatial-v0105/ node tests/spatial-isolation-v0105.test.mjs
