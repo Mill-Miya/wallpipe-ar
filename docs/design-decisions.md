@@ -31,3 +31,6 @@ Applied selectively: genuine product UI as visual focus, concrete copy, a restra
 ## Verification
 
 Local Chromium screenshots were reviewed at 1440x900, 820x1180, 390x844 and 360x740. Browser interactions tested: mode change, flow toggle, numeric slider, panel collapse/expand, help dialog, keyboard valve selection and operation, and 2D/3D view switch. No JavaScript runtime errors were observed in those local tests. The external model-viewer module was excluded from offline interaction tests, so production CDN loading and actual AR placement require separate device/HTTPS verification.
+## v0.10.2 spatial tracking
+
+The 8th Wall integration owns the rendered camera pose and projection. The placement-relative basis is used for diagnosis only and ignores display magnification. See [spatial design and QA](spatial-v0102.md).

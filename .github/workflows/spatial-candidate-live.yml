@@ -1,0 +1,24 @@
+name: v0.10.3 published candidate smoke
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'tests/spatial-candidate-live.test.mjs'
+permissions:
+  contents: read
+jobs:
+  published:
+    if: github.head_ref == 'spatial/v0.10.3'
+    runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Wait for the isolated Pages path
+        run: curl -fsSL --retry 12 --retry-all-errors --retry-delay 5 --max-time 15 https://mill-miya.github.io/wallpipe-ar/spatial-v0103/ | grep 'v0.10.3'
+      - run: npm install --no-save --no-audit --no-fund playwright@1.56.1
+      - run: node tests/spatial-candidate-live.test.mjs
