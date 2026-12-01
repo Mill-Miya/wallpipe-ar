@@ -1,0 +1,16 @@
+:root { color-scheme: dark; font: 16px/1.5 system-ui, sans-serif; background: #111b20; color: #eef6fa; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 720px; margin: auto; padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+h1 { margin: 0; font-size: 1.4rem; }
+p { margin: .45rem 0; }
+header p, footer { color: #bdcbd1; }
+#view { position: relative; margin: 12px auto; width: 100%; aspect-ratio: 4 / 3; background: #071015; max-width: 100%; }
+#view canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 8px 0; }
+button, input, select { font: inherit; min-height: 44px; color: inherit; background: #20323e; border: 1px solid #59727f; border-radius: 6px; padding: 6px 10px; }
+button:disabled { opacity: .45; }
+input { width: 5ch; min-width: 64px; }
+a { color: #a7ddf5; }
+details, footer { margin-top: 12px; }
+#camera { position: fixed; width: 1px; height: 1px; opacity: .01; pointer-events: none; }

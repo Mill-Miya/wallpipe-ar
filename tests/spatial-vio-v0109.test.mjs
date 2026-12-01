@@ -1,0 +1,94 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { chromium } from 'playwright';
+
+const url = process.env.WALLPIPE_TEST_URL || 'http://127.0.0.1:8765/spatial-v0109/index.html';
+const wasmUrl = 'https://rsasaki0109.github.io/visloc-rs/slam/pkg/visloc_wasm_bg.wasm';
+const browser = await chromium.launch({ headless: true });
+try {
+  const engine = await browser.newPage();
+  if (process.env.WALLPIPE_VIO_WASM) {
+    const wasm = await readFile(process.env.WALLPIPE_VIO_WASM);
+    await engine.route(wasmUrl, route => route.fulfill({ body: wasm, headers: {
+      'content-type': 'application/wasm', 'access-control-allow-origin': '*'
+    } }));
+  }
+  assert((await engine.goto(url))?.ok());
+  assert.equal(await engine.evaluate(() => new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('./vio-worker.mjs', location.href), { type: 'module' });
+    const timeout = setTimeout(() => { worker.terminate(); reject(new Error('VIO engine timeout')); }, 20000);
+    const finish = event => { clearTimeout(timeout); worker.terminate(); resolve(event.data); };
+    worker.onmessage = finish;
+    worker.onerror = event => { clearTimeout(timeout); worker.terminate(); reject(new Error(event.message)); };
+    worker.postMessage({ type: 'load' });
+  })).then(result => result.type === 'ready' ? 'ready' : result.message), 'ready');
+  await engine.close();
+  console.log('PASS genuine WebAssembly boots in a Chromium module worker');
+
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, acceptDownloads: true });
+  await page.addInitScript(() => {
+    window.vioPose = { camera: [0,1,0,0,0,0,0], status: 'track', resets: 0 };
+    window.DeviceMotionEvent = class extends Event {
+      static async requestPermission() { return window.testMotionPermission ?? 'granted'; }
+    };
+    navigator.mediaDevices.getUserMedia = async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 480;
+      canvas.height = 640;
+      const context = canvas.getContext('2d');
+      window.testStream = canvas.captureStream(30);
+      let index = 0;
+      setInterval(() => {
+        context.fillStyle = index++ % 2 ? '#334455' : '#445566';
+        context.fillRect(0,0,480,640);
+        window.dispatchEvent(Object.assign(new Event('devicemotion'), {
+          accelerationIncludingGravity: { x:0,y:9.81,z:0 }, rotationRate: { alpha:0,beta:0,gamma:0 }
+        }));
+      }, 17);
+      return window.testStream;
+    };
+    window.Worker = class {
+      closed = false;
+      postMessage(message) {
+        let reply;
+        if (message.type === 'load') reply = { type:'ready' };
+        if (message.type === 'frame') {
+          reply = { type:'pose', t:message.t, connected:20, ms:1, ...structuredClone(window.vioPose) };
+        }
+        if (reply) setTimeout(() => { if (!this.closed) this.onmessage({ data:reply }); }, 0);
+      }
+      terminate() { this.closed = true; }
+    };
+  });
+  assert((await page.goto(url))?.ok());
+  assert.match(await page.title(), /v0\.10\.9/);
+  const action = name => page.getByRole('button', { name, exact: true });
+  const start = action('カメラとセンサーを開始');
+  await page.evaluate(() => { window.testMotionPermission = 'denied'; });
+  await start.click();
+  await page.getByText('モーションセンサーの許可が必要です。').waitFor();
+  await page.evaluate(() => { window.testMotionPermission = 'granted'; });
+  await start.click();
+  await action('立方体を配置').click();
+  await action('測定点を記録').click();
+  await page.evaluate(() => { window.vioPose.camera[4] = .5; });
+  await page.waitForTimeout(300);
+  const [download] = await Promise.all([page.waitForEvent('download'), action('ログを保存').click()]);
+  const data = JSON.parse(await readFile(await download.path(), 'utf8'));
+  const anchor = data.frames.find(frame => frame.event === 'placement');
+  assert.deepEqual(anchor.anchorWorld, [0,0,-1.3]);
+  const frame = data.frames.findLast(row => row.relativeCamera?.[0] === .5);
+  assert(frame?.centerNdc?.[0] < -.1);
+  await page.evaluate(() => { window.vioPose.status = 'coast'; });
+  await page.getByText('映像による追跡を喪失しました。', { exact:false }).waitFor();
+  assert(await action('測定点を記録').isDisabled());
+  await page.evaluate(() => { window.vioPose.resets++; window.vioPose.status = 'track'; });
+  await page.getByText('追跡中。距離を選び、立方体を配置してください。').waitFor();
+  assert(await action('測定点を記録').isDisabled());
+  await action('停止').click();
+  assert.equal(await page.evaluate(() => window.testStream.getTracks()[0].readyState), 'ended');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  console.log('PASS camera permission, fixed-anchor parallax, coast, reset, JSON log and camera cleanup');
+} finally {
+  await browser.close();
+}
