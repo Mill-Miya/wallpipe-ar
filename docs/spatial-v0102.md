@@ -18,6 +18,9 @@
 - [公式Three.jsサンプル構成](https://8thwall.org/docs/engine/overview#threejs)
 - [Three.js描画カメラの仕様](https://8thwall.org/docs/api/engine/threejs/xrscene)
 - [XrControllerのフレーム情報](https://8thwall.org/docs/api/engine/xrcontroller/pipelinemodule)
+- [配置原点と方向の設定](https://8thwall.org/docs/api/engine/xrcontroller/updatecameraprojectionmatrix)
+- [recenterの動作](https://8thwall.org/docs/api/engine/xrcontroller/recenter)
+- [特徴点のhitTest](https://8thwall.org/docs/api/engine/xrcontroller/hittest)
 - [absoluteとresponsiveの定義](https://8thwall.org/docs/api/engine/xrcontroller/configure)
 - [現在の配信方法とバイナリの制約](https://github.com/8thwall/engine)
 
@@ -39,7 +42,7 @@
 
 ## iPhone Safariの確認手順
 
-候補版のURLをSafariで開く。診断クエリを外すと通常の配管と手操作を試せる。診断を有効にした場合だけ画面上部に記録ボタンを表示する。位置ログに画像・手のランドマーク・GPSは含まれず、保存操作で端末にJSONとして書き出す。
+[iPhone試験候補版](https://mill-miya.github.io/wallpipe-ar/spatial-v0102/)をSafariで開く。診断クエリを外すと通常の配管と手操作を試せる。診断を有効にした場合だけ画面上部に記録ボタンを表示する。位置ログに画像・手のランドマーク・GPSは含まれず、保存操作で端末にJSONとして書き出す。
 
 | 試験 | URL末尾の例 |
 | --- | --- |
@@ -60,4 +63,6 @@
 
 ## 受入状況
 
-Chromiumでは同じレイ・投影の数式と6DoFの合成入力を検証する。iPhoneでの横移動、復帰位置、遮蔽有無の差と実空間への固定精度は、上の手順による実機確認が必要。v0.10.0の遮蔽・流体・モデルの回帰テストを維持する。
+- [Node 20件とChromiumの回帰検査](https://github.com/Mill-Miya/wallpipe-ar/actions/runs/46659094116)は通過。合成した6DoFの入力を使い、横・上下移動、前後での見かけの大きさ、回転との独立、元の位置への復帰、非対称投影の照準を検査。立方体の正面・側面・背面・上面・下面はWebGLで別の画素色を確認した。手の遮蔽、流体、GLBの回帰検査も通過。
+- [公開候補のChromium試験](https://github.com/Mill-Miya/wallpipe-ar/actions/runs/46659591863)は通過。v0.10.0の入口、候補URLでのプレビュー・弁操作、iPhone相当のUAでの診断設定と実配信の8th Wall Three.js APIの読み込みを確認。カメラを開かない試験なので端末のSLAM精度は測定対象外。
+- iPhone Safariの実移動による固定誤差、尺度、投影と映像の同期、手推論の影響は実機試験待ち。通常版の入口はv0.10.0を配信し、候補版のみ[別URL](https://mill-miya.github.io/wallpipe-ar/spatial-v0102/)で配信する。
