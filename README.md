@@ -1,3 +1,7 @@
+## v0.10.0 — Quality Update
+
+8th Wallによる空間配置と、MediaPipe・タップ・スライダーによるバルブ操作を備えた版です。手の遮蔽と操作の安定性、給水の継手と末端の流れ、GLBの質感、再生成・終了時の処理を改善しました。Chromiumでの描画比較と性能測定は [品質監査](docs/quality-v010.md)、変更点は [変更履歴](CHANGELOG.md) にまとめています。iPhone Safari実機での空間追跡・手認識・性能は確認待ちです。
+
 ## 公開版の入口
 
 [WallPipe AR](https://mill-miya.github.io/wallpipe-ar/) を開くと、ARの操作画面を直接表示します。カメラは開始ボタンを押してから起動します。PCなど空間固定ARを利用できない環境では、ヘッダーから3Dプレビューを開けます。

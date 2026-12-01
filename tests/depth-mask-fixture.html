@@ -31,9 +31,15 @@ try{
  depth.update(points,{left:0,top:0,width:360,height:240});
  renderer.render(scene,camera);
  const masked=sample(180,159),outsideMasked=sample(30,119);
+ const gap=sample(166,62),wrist=sample(190,201),thumb=sample(119,135);
+ const maskFrame=canvas.toDataURL();
+ camera.setViewOffset(360,240,38,17,360,240);
+ renderer.render(scene,camera);
+ const reprojected=sample(180,159);
+ camera.clearViewOffset();
  depth.clear();renderer.render(scene,camera);
  const restored=sample(180,159);
  depth.dispose();
- window.__depthMaskFixture={noMask,masked,restored,outsideNoMask,outsideMasked,canvasWidth:canvas.width};
+ window.__depthMaskFixture={noMask,masked,restored,outsideNoMask,outsideMasked,gap,wrist,thumb,reprojected,maskFrame,canvasWidth:canvas.width};
 }catch(error){window.__depthMaskFixtureError=String(error.stack||error);console.error(error);}
 </script></body></html>

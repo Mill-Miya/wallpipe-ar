@@ -39,6 +39,17 @@ const sdk={
   }}}),timeoutMs:1000
  });
  assert.equal(gpuFallback.delegate,'GPU');
+ let finishCPU,closed=0;
+ const afterTimeout=await HandLoader.load({
+  importer:async()=>({FilesetResolver:sdk.FilesetResolver,HandLandmarker:{
+   createFromOptions:(_vision,options)=>options.baseOptions.delegate==='CPU'?
+    new Promise(resolve=>{finishCPU=resolve;}):Promise.resolve(stubInstance)
+  }}),timeoutMs:20
+ });
+ assert.equal(afterTimeout.delegate,'GPU');
+ finishCPU({...stubInstance,close(){closed++;}});
+ await Promise.resolve();
+ assert.equal(closed,1,'Late models must release their MediaPipe resources');
  let failure;
  try{await HandLoader.load({importer:async()=>{throw new Error('not found 404')},timeoutMs:100});}
  catch(e){failure=e;}

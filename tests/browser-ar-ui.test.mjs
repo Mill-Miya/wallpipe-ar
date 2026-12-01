@@ -18,7 +18,7 @@ async function installXRFixture(page, supported = true) {
     body:`
       let modules, scene, camera;
       const empty = {pipelineModule:()=>({})};
-      window.xrRuns = 0;
+      window.xrRuns = 0; window.xrStops = 0;
       window.XR8 = {
         GlTextureRenderer: empty,
         Threejs: {...empty, xrScene:()=>({scene,camera})},
@@ -37,9 +37,12 @@ async function installXRFixture(page, supported = true) {
           const world=modules.at(-1);
           world.onStart();
           window.xrTrack=()=>{for(let i=0;i<10;i++)world.onUpdate({processCpuResult:{reality:{trackingStatus:'NORMAL',position:{x:0,y:1.6,z:0}}}});};
+          window.xrLose=()=>{for(let i=0;i<3;i++)world.onUpdate({processCpuResult:{reality:{trackingStatus:'LIMITED',position:{x:3,y:1.6,z:0}}}});};
+          window.xrDetach=()=>world.onDetach();
           window.xrMove=(position)=>world.onUpdate({processCpuResult:{reality:{trackingStatus:'NORMAL',position}}});
           window.xrFail=()=>world.onCameraStatusChange({status:'failed'});
-        }
+        },
+        stop(){ window.xrStops++; window.xrDetach(); }
       };
       window.dispatchEvent(new Event('xrloaded'));
     `
@@ -168,6 +171,21 @@ for (const [width,height] of [[1440,900],[820,1180],[768,1024],[390,844],[320,56
     assert.deepEqual(worldInvariant.before,worldInvariant.after,'Moving and turning the camera must preserve world anchor coordinates');
     assert(worldInvariant.sdkApplied,'SDK translation must reach the rendering camera');
     assert(worldInvariant.projectionChanged,'Camera motion must change the projected view');
+    if(width===390){
+      const recovery=await page.evaluate(()=>{
+        const anchor=window.xrScene.getObjectByName('wallpipe-fixed-world-anchor');
+        const scale=document.querySelector('#placeScale');
+        const origin=anchor.position.toArray();
+        scale.value='1.25';
+        scale.dispatchEvent(new Event('input'));
+        const resized=anchor.scale.x===1.25&&anchor.position.toArray().every((v,i)=>v===origin[i]);
+        window.xrLose();
+        const hidden=!anchor.visible;
+        window.xrTrack();
+        return {resized,hidden,restored:anchor.visible&&anchor.position.toArray().every((v,i)=>v===origin[i])};
+      });
+      assert.deepEqual(recovery,{resized:true,hidden:true,restored:true});
+    }
     assert.equal(await page.locator('#valveControls').isVisible(),true);
     await page.locator('#toggle').click();
     assert.equal(await page.locator('#opening').inputValue(),'0');
@@ -181,6 +199,11 @@ for (const [width,height] of [[1440,900],[820,1180],[768,1024],[390,844],[320,56
     await verify('place',false);
     await page.evaluate(()=>window.xrFail());
     await verify('error',false);
+    assert.deepEqual(await page.evaluate(()=>({
+      stops:window.xrStops,
+      anchor:!!window.xrScene.getObjectByName('wallpipe-fixed-world-anchor'),
+      mask:!!window.xrCamera.getObjectByName('wallpipe-hand-depth-only-mask')
+    })),{stops:1,anchor:false,mask:false});
     await settings.click();
     await verify('error',true);
     assert.equal(await action.innerText(),'ページを再読み込み');

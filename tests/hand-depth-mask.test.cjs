@@ -69,7 +69,7 @@ assert(!html.includes('<script src="./js/hand-occlusion.js"></script>'));
 assert(fs.readFileSync('css/ar.css','utf8').includes('#handOcclusion { display: none !important; }'));
 assert(html.includes('value="1.85"')&&html.includes('max="2.60"'));
 assert(app.includes('HandDepthMask.create({THREE,camera,canvas:ui.occlusion})'));
-assert(app.includes('handDepthMask.update(points,ui.canvas.getBoundingClientRect())'));
+assert(app.includes('handDepthMask.update(points,rect)')&&app.includes('paintHandOcclusion(points,rect)')&&app.includes('projectMarkers(rect)'));
 assert(app.includes('disposeHandOcclusion()')&&app.includes('lastMaskUpdate'));
 assert(!app.includes('HandOcclusion.render'),'Do not paste video over camera');
 console.log('PASS: hand-only depth mask, zero camera image redraw, Three.js depth prepass, cleanup, 185% AR sizing');

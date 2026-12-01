@@ -275,3 +275,10 @@ summary:hover { color: var(--accent); }
   font-size: 12px; line-height: 1.4;
 }
 .app[data-preview="true"] #positionHud { display: none; }
+
+@media (prefers-color-scheme: dark) {
+  .maker { background: #263b3e; }
+  .maker:hover { background: #395256; }
+}
+
+.panel { overscroll-behavior-x: none; }

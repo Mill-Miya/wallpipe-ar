@@ -10,10 +10,11 @@ const ui={app:$('app'),stage:$('stage'),canvas:$('arCanvas'),reset:$('reset'),co
 const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v));
 let started=false,scene=null,camera=null,anchor=null,video=null,ownedVideo=null,tracking=false,lastTracking='',lastReason='';
 let mode='water',network=null,openings=[1,1,1],selected=0,modelReady=false,landmarker=null,loadingHand=false;
-let valves=[],flowDisplay=null,gesture=Gestures.createState(),lastInference=0,lastMessage='',handInitFailed=false,lastVideoTime=-1,lastHandsSeen=0,valveRevision=0,occlusionFault=false,handDepthMask=null,lastMaskUpdate=0,handGeneration=0,handTimer=0,handSampleDelay=230,slowFrames=0,fatalError=false,trackingSlow=false;
+let valves=[],flowDisplay=null,gesture=Gestures.createState(),lastInference=0,lastMessage='',handInitFailed=false,valveRevision=0,occlusionFault=false,handDepthMask=null,lastMaskUpdate=0,handGeneration=0,handTimer=0,handSampleDelay=230,slowFrames=0,fatalError=false,trackingSlow=false;
 let engineChecked=false,deviceSupported=false,trackingTimeout;
 let forcedPlacement=false;
 let poseOrigin=null,poseRotation=null,lastPoseDisplay=0;
+let xrLights=[];
 function syncWorldPosition(reality){
  const position=reality?.position;
  const hud=$('positionHud');
@@ -29,8 +30,9 @@ function syncWorldPosition(reality){
  const horizontalShift=Math.hypot(position.x-poseOrigin.x,position.z-poseOrigin.z);
  const verticalShift=position.y-poseOrigin.y;
  const poseTurn=poseRotation.angleTo(camera.quaternion)*180/Math.PI;
- if(performance.now()-lastPoseDisplay<300)return;
- lastPoseDisplay=performance.now();
+ const now=performance.now();
+ if(lastPoseDisplay&&now-lastPoseDisplay<300)return;
+ lastPoseDisplay=now;
  hud.hidden=false;
  const status=reality.trackingStatus==='NORMAL'?'正常（NORMAL）':reality.trackingStatus==='LIMITED'?'制限あり（LIMITED）':'初期化中';
  hud.textContent='水平 '+(horizontalShift*100).toFixed(1)+' cm ／ 上下 '+(verticalShift*100).toFixed(1)+' cm ／ 向き '+Math.round(poseTurn)+'° ／ 追跡 '+status;
@@ -41,13 +43,22 @@ const trackingGate=TrackingGate.createState();
 const colorByMode={water:0x2b8ea1,air:0x368d74,plant:0xb37a38};
 function state(status,message){if(ui.status.dataset.status!==status||ui.statusText.textContent!==message){ui.status.dataset.status=status;ui.statusText.textContent=message;}}
 function failAR(message,error){
+ const shouldStop=started&&!fatalError&&!desktopPreview;
  fatalError=true;tracking=false;
+ stopHandSampling();
+ clearHandOcclusion();
+ showHandPoint(null,'');
+ Gestures.reset(gesture);
  clearTimeout(trackingTimeout);
  state('error','ARを開始・続行できません');
  info(message);
  ui.trackingDetails.textContent='AR処理が停止しました。再起動ボタンから復旧できます。';
  updateQuickAction();
  if(error)console.error(error);
+ if(shouldStop)stopXRSession();
+}
+function stopXRSession(){
+ try{window.XR8?.stop?.();}catch(error){console.warn('AR camera stop failed',error);}
 }
 function info(message){if(message!==lastMessage){ui.info.textContent=message;lastMessage=message;}}
 function handStatus(kind,message){if(ui.handHud.dataset.state!==kind||ui.handHud.textContent!==message){ui.handHud.dataset.state=kind;ui.handHud.textContent=message;}}
@@ -57,10 +68,10 @@ function disposeHandOcclusion(){
  handDepthMask?.dispose();
  handDepthMask=null;
 }
-function paintHandOcclusion(points){
+function paintHandOcclusion(points,rect){
  if(!ui.occlusionToggle.checked||occlusionFault||!handDepthMask){clearHandOcclusion();return;}
  try{
-  if(handDepthMask.update(points,ui.canvas.getBoundingClientRect()))lastMaskUpdate=performance.now();
+  if(handDepthMask.update(points,rect))lastMaskUpdate=performance.now();
   else clearHandOcclusion();
  }catch(err){
   occlusionFault=true;ui.occlusionToggle.checked=false;clearHandOcclusion();
@@ -79,7 +90,7 @@ function releaseValveInstance(root){
  for(const g of geometries)g.dispose();
  for(const m of materials)m.dispose();
 }
-function releaseAnchorResources(){
+function releaseAnchorResources(keepAnchor=false){
  flowDisplay?.dispose();flowDisplay=null;
  if(!anchor)return;
  const group=anchor;
@@ -102,20 +113,22 @@ function releaseAnchorResources(){
  for(const m of group.userData.materials||[])mats.add(m);
  for(const m of mats)m.dispose();
  for(const t of group.userData.textures||[])t.dispose();
- group.parent?.remove(group);
- anchor=null;
+ for(const child of [...group.children])group.remove(child);
+ for(const key of ['pipeAssetRoot','pipeAssetMaterials','valveAssetRoots','materials','textures'])delete group.userData[key];
+ if(!keepAnchor){group.parent?.remove(group);anchor=null;}
 }
 function stopHandSampling(){
  if(handTimer){clearTimeout(handTimer);handTimer=0;}
 }
 function scheduleHandSampling(){
  stopHandSampling();
- if(!started||!video)return;
+ if(!started||!video||!landmarker||!modelReady||(!tracking&&!forcedPlacement)||fatalError||document.hidden)return;
+ const delay=Math.max(0,handSampleDelay-(performance.now()-lastInference));
  handTimer=setTimeout(()=>{
   handTimer=0;
-  if((tracking||forcedPlacement)&&modelReady&&!fatalError&&!document.hidden)sampleHand();
+  sampleHand();
   scheduleHandSampling();
- },handSampleDelay);
+ },delay);
 }
 function updateQuickAction(){
  let phase = 'loading';
@@ -185,34 +198,23 @@ function refreshFlow(){
  flowDisplay?.sync(summary);
  const runningOutlets=flowDisplay?.outlets.filter(outlet=>outlet.group.visible).length??0;
  ui.summary.textContent=`通水系統：${summary.active} / ${network.terminals.length}（相対流量 ${summary.total.toFixed(2)}）`+(mode==='water'?' ／ 吐水表示：'+runningOutlets+' / '+network.terminals.length+'口':'')+(network.palette?' ／ 配色：'+network.palette:'');
- for(const v of valves){const op=openings[v.index],shut=1-op;if(v.handle){v.handle.rotation.z=(v.type==='gate'||v.type==='control')?shut*Math.PI*3:shut*Math.PI*.5;if(v.type==='gate'||v.type==='control')v.handle.position.z=v.handle.userData.pivotHeight+op*.018;}if(v.disc)v.disc.rotation.z=op*Math.PI*.5;}
+ for(const v of valves)if(v.handle)ValveAssets.applyValveOpening(v,openings[v.index]);
 }
-function setOpening(index,value){if(!Number.isInteger(index)||index<0||index>=openings.length||!Number.isFinite(value))return;openings[index]=clamp(Math.round(value*100)/100,0,1);refreshFlow();if(index===selected)syncControls();}
+function setOpening(index,value){
+ if(!Number.isInteger(index)||index<0||index>=openings.length||!Number.isFinite(value))return;
+ const next=clamp(Math.round(value*100)/100,0,1);
+ if(next===openings[index])return;
+ openings[index]=next;refreshFlow();if(index===selected)syncControls();
+}
 function addRod(parent,a,b,r,mat){const d=new THREE.Vector3().subVectors(b,a),len=d.length();if(len<.0001)return null;const obj=new THREE.Mesh(new THREE.CylinderGeometry(r,r,len,12),mat);obj.position.copy(a).add(b).multiplyScalar(.5);obj.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),d.normalize());parent.add(obj);return obj;}
 function point(n,z=.06){return new THREE.Vector3(n.x*.00265,-n.y*.00265,z);}
 function buildNetwork(){
- flowDisplay?.dispose();flowDisplay=null;
  const revision=++valveRevision;
  delete ui.preview.dataset.alert;
  const seed=(Math.random()*4294967295)>>>0;
  network=Engine.makeNetwork({mode,surface:'wall',seed});openings=network.valves.map(()=>1);Gestures.reset(gesture);selected=0;updateValveOptions();
  if(!anchor){syncControls();return;}
- const previousPipe=anchor.userData.pipeAssetRoot;
- if(previousPipe){anchor.remove(previousPipe);for(const material of anchor.userData.pipeAssetMaterials||[])material.dispose();}
- anchor.userData.pipeAssetRoot=null;anchor.userData.pipeAssetMaterials=[];
- const disposed=new Set();
- for(const root of anchor.userData.valveAssetRoots||[])root.traverse(obj=>{
-  if(!obj.isMesh)return;
-  for(const mat of (Array.isArray(obj.material)?obj.material:[obj.material]))mat?.dispose();
- });
- anchor.userData.valveAssetRoots=[];
- for(const child of [...anchor.children]){
-  child.traverse(obj=>{if(obj.geometry&&!disposed.has(obj.geometry)){disposed.add(obj.geometry);obj.geometry.dispose();}});
-  anchor.remove(child);
- }
- for(const m of anchor.userData.materials||[])m.dispose();
- for(const texture of anchor.userData.textures||[])texture.dispose();
- anchor.userData.materials=[];anchor.userData.textures=[];
+ releaseAnchorResources(true);
  valves=[];
  const ownedMaterials=[],labelTextures=[];
  const material=(color,metalness=.4,opacity=1)=>{const m=new THREE.MeshStandardMaterial({color,metalness,roughness:.51,transparent:opacity<1,opacity,depthWrite:opacity===1});ownedMaterials.push(m);return m;};
@@ -225,13 +227,14 @@ function buildNetwork(){
   const canvas=document.createElement('canvas');canvas.width=160;canvas.height=52;
   const c=canvas.getContext('2d');c.fillStyle='#173d43';c.fillRect(0,0,160,52);
   c.fillStyle='#fff';c.font='bold 29px monospace';c.textAlign='center';c.fillText('V-0'+(index+1),80,36);
-  const tex=new THREE.CanvasTexture(canvas),m=new THREE.SpriteMaterial({map:tex,transparent:true,depthTest:false});
+  const tex=new THREE.CanvasTexture(canvas),m=new THREE.SpriteMaterial({map:tex,transparent:true,depthTest:true,depthWrite:false});
   ownedMaterials.push(m);labelTextures.push(tex);
-  const sprite=new THREE.Sprite(m);sprite.position.set(0,.23,.21);sprite.scale.set(.19,.065,1);parent.add(sprite);
+  const sprite=new THREE.Sprite(m);sprite.renderOrder=8;sprite.position.set(0,.23,.21);sprite.scale.set(.19,.065,1);parent.add(sprite);
  }
  // Translucent reference plane establishes a physical depth cue when viewed obliquely.
  const wallPanel=at(anchor,new THREE.PlaneGeometry(1.88,1.24),material(0x92a9a2,0,.075));
  wallPanel.position.z=-.11;
+ const layout=window.WallPipePipeLayout.plan(network);
  const pipeFallback=new THREE.Group();pipeFallback.name='legacy-pipe-loading-fallback';anchor.add(pipeFallback);
  const jointRadius=new Map(),degrees=new Map();
  for(const e of network.edges){
@@ -275,7 +278,7 @@ function buildNetwork(){
    mount.add(model.root);
    (anchor.userData.valveAssetRoots ||= []).push(model.root);
    entry.handle=model.handle;entry.disc=model.disc;
-   refreshFlow(); // Apply current opening even if the asset loaded after a gesture.
+   ValveAssets.applyValveOpening(entry,openings[i]);
   }).catch(error=>{
    if(revision!==valveRevision)return;
    console.error('Valve mesh failed',type,error);
@@ -285,7 +288,7 @@ function buildNetwork(){
  for(let i=0;i<network.valves.length;i++)attachAuthoredValve(i);
  // Graph-driven hollow GLB fittings replace old straight cylinders and spherical
  // junctions after loading. The transparent fallback is removed only on success.
- PipeAssets.createPipeAssembly(network,{mode}).then(({root,materials,stats})=>{
+ PipeAssets.createPipeAssembly(network,{mode,layout}).then(({root,materials,stats})=>{
   if(revision!==valveRevision||!anchor){for(const m of materials)m.dispose();return;}
   anchor.add(root);anchor.userData.pipeAssetRoot=root;
   anchor.userData.pipeAssetMaterials=materials;
@@ -304,18 +307,19 @@ function buildNetwork(){
  try{
   // All outlets are separate objects. Never reuse one jet for the last valve.
   const baseline=Engine.solveFlow(network,network.valves.map(()=>1)).terminalFlows;
-  flowDisplay=FlowVisuals.create({THREE,network,parent:anchor,point,mode,baseColor:colorByMode[mode],baseline});
+  flowDisplay=FlowVisuals.create({THREE,network,parent:anchor,point,mode,baseColor:colorByMode[mode],baseline,layout});
  }catch(error){
   console.error('Flow visualization unavailable',error);
   info('流量計算は利用できますが、水流の描画を準備できませんでした。');
  }
  refreshFlow();syncControls();
 }
-function resetPlacement(){clearHandOcclusion();ui.stage.classList.remove('ar-placed');if(anchor){anchor.visible=false;}modelReady=false;forcedPlacement=false;ui.reticle.classList.remove('is-placed');ui.distance.disabled=false;ui.height.disabled=false;ui.scale.disabled=false;ui.presetExplore.disabled=false;ui.presetOverview.disabled=false;ui.reset.disabled=true;Gestures.reset(gesture);showHandPoint(null,'');updateQuickAction();state(tracking?'ready':'loading',tracking?'配管を配置できます':'空間を認識中');info('＋を壁に向けて再配置してください。');if(started&&!tracking&&!fatalError)waitForTracking();}
+function resetPlacement(){stopHandSampling();clearHandOcclusion();ui.stage.classList.remove('ar-placed');if(anchor){anchor.visible=false;}modelReady=false;forcedPlacement=false;ui.reticle.classList.remove('is-placed');ui.distance.disabled=false;ui.height.disabled=false;ui.scale.disabled=false;ui.presetExplore.disabled=false;ui.presetOverview.disabled=false;ui.reset.disabled=true;Gestures.reset(gesture);showHandPoint(null,'');updateQuickAction();state(tracking?'ready':'loading',tracking?'配管を配置できます':'空間を認識中');info('＋を壁に向けて再配置してください。');if(started&&!tracking&&!fatalError)waitForTracking();}
 function placeModel(force=false){
  if((!tracking&&!force)||!camera||!anchor||fatalError||!started){info('追跡が安定してから配置してください。');return;}
  // Tracking comes from XR8; the approximate wall target is 1.5m along the view ray.
  // This is intentionally not presented as actual vertical-plane detection.
+ camera.updateMatrixWorld(true);
  const forward=new THREE.Vector3(0,0,-1).applyQuaternion(camera.quaternion).normalize();
  const flat=new THREE.Vector3(forward.x,0,forward.z);
  if(flat.length()<.2){info('壁の方向にスマホを向けてください。');return;}
@@ -338,10 +342,14 @@ function placeModel(force=false){
  state('ready',forcedPlacement&&!tracking?'手動配置（空間追跡の安定待ち）':'配管を配置しました');
  info(forcedPlacement&&!tracking?'現在のカメラ位置を基準に配置しました。追跡が安定するまで位置がずれる場合があります。':'バルブをつまんで回すか、タップで開閉できます。');
 }
-function projectMarkers(){
+function projectMarkers(rect=ui.canvas.getBoundingClientRect()){
  if(!modelReady||!anchor||!camera)return [];
- anchor.updateWorldMatrix(true,true);camera.updateMatrixWorld(true);
- return valves.map(v=>{const p=anchor.localToWorld(v.marker.clone()).project(camera);return {x:(p.x+1)*.5*ui.canvas.clientWidth+ui.canvas.getBoundingClientRect().left,y:(1-p.y)*.5*ui.canvas.clientHeight+ui.canvas.getBoundingClientRect().top,valid:p.z>-1&&p.z<1};});
+ camera.updateMatrixWorld(true);
+ return valves.map(v=>{
+  const p=anchor.localToWorld(v.marker.clone()).project(camera);
+  return {x:rect.left+(p.x+1)*rect.width*.5,y:rect.top+(1-p.y)*rect.height*.5,
+   valid:p.z>-1&&p.z<1&&Math.abs(p.x)<=1&&Math.abs(p.y)<=1};
+ });
 }
 function pickValve(x,y){const points=projectMarkers();let idx=-1,best=85;for(let i=0;i<points.length;i++){if(!points[i].valid)continue;const d=Math.hypot(x-points[i].x,y-points[i].y);if(d<best){idx=i;best=d;}}return idx;}
 function showHandPoint(p,kind){if(!p){ui.pointer.style.display='none';return;}ui.pointer.style.display='block';ui.pointer.style.left=p.x+'px';ui.pointer.style.top=p.y+'px';ui.pointer.classList.toggle('grab',kind==='grab'||kind==='rotate');}
@@ -351,7 +359,10 @@ function handleGesture(result){
  if(result.kind==='grab'){setSelection(result.index);ui.hand.textContent=`V-0${result.index+1} をつかみました。手を回してください。`;handStatus('tracking',`手認識：V-0${result.index+1} をつかんでいます`);}
  if(result.kind==='rotate'){setOpening(result.index,result.value);ui.hand.textContent=`V-0${result.index+1} の開度 ${Math.round(openings[result.index]*100)}%`;handStatus('tracking',`V-0${result.index+1}：開度 ${Math.round(openings[result.index]*100)}%`);}
  if(result.kind==='dwell-toggle'){setSelection(result.index);setOpening(result.index,result.value);ui.hand.textContent='手のかざし操作で開閉しました。';handStatus('tracking',`V-0${result.index+1}：手をかざして切替完了`);}
- if(result.kind==='release')ui.hand.textContent='手を離しました。';
+ if(result.kind==='release'){
+  ui.hand.textContent='手を離しました。';
+  handStatus('ready','手認識：手を離しました');
+ }
  if(result.kind==='hover'){ui.hand.textContent=`V-0${result.index+1} に手をかざし中：${Math.round(result.progress*100)}%`;handStatus('tracking',`V-0${result.index+1} にかざし中 ${Math.round(result.progress*100)}%`);}
 }
 async function initializeHandTracking(){
@@ -365,16 +376,18 @@ async function initializeHandTracking(){
    preferGPU:false,
    timeoutMs:20000,
    onStage:(stage,message)=>{
+    if(generation!==handGeneration||fatalError)return;
     ui.hand.textContent=message;
     handStatus(stage==='READY'?'ready':'idle','手認識 '+stage+'：'+message);
    }
   });
-  if(generation!==handGeneration||!video){result.landmarker.close?.();return;}
+  if(generation!==handGeneration||!video||fatalError){result.landmarker.close?.();return;}
   landmarker=result.landmarker;
+  scheduleHandSampling();
   ui.hand.textContent='手認識が有効です。バルブの前でピンチしてください。';
   handStatus('ready','手認識：準備完了（'+result.delegate+' / '+result.provider+'）。手を映してください。');
  }catch(err){
-  if(generation!==handGeneration)return;
+  if(generation!==handGeneration||fatalError)return;
   console.error('Hand tracker unavailable',err);
   handInitFailed=true;ui.handRetry.style.display='block';
   const kind=err?.stage==='SDK'?'ライブラリ取得':err?.stage==='WASM'?'推論エンジン読込':'認識モデルの初期化';
@@ -385,42 +398,41 @@ async function initializeHandTracking(){
   handStatus('error','手認識：'+kind+'に失敗。操作パネルの詳細を確認');
  }finally{
   loadingHand=false;
-  if(generation!==handGeneration&&video&&modelReady&&!landmarker)initializeHandTracking();
+  if(generation!==handGeneration&&video&&modelReady&&!landmarker&&!fatalError)initializeHandTracking();
  }
 }
 
 function sampleHand(){
+ const now=performance.now();
+ lastInference=now;
  if((!tracking&&!forcedPlacement)||!modelReady||fatalError||document.hidden){showHandPoint(null,'');clearHandOcclusion();return;}
  if(!video){clearHandOcclusion();handStatus('error','手認識：カメラ映像を取得できません');return;}
  if(!landmarker){clearHandOcclusion();return;}
- if(video.readyState<2||!video.videoWidth||!video.videoHeight){clearHandOcclusion();handStatus('idle','手認識：カメラ映像を準備中');return;}
- const now=performance.now();if(now-lastInference<195)return;
+ if(video.readyState<2||!video.videoWidth||!video.videoHeight){invalidateHandCoordinates();handStatus('idle','手認識：カメラ映像を準備中');return;}
  // XR camera streams may expose a video whose currentTime stays unchanged
  // while the WebGL frame pipeline advances. Use a time budget, not currentTime,
  // to avoid permanently freezing hand recognition on affected iPhones.
- lastInference=now;
  try{
   const measure=performance.now();
   const detections=landmarker.detectForVideo(video,now),landmarks=detections?.landmarks?.[0];
   const cost=performance.now()-measure;
   slowFrames=cost>110?Math.min(3,slowFrames+1):Math.max(0,slowFrames-1);
-  const delay=slowFrames>=3?440:230;
+  const delay=slowFrames>=3?550:clamp(Math.ceil(cost*5),125,550);
   if(handSampleDelay!==delay){
    handSampleDelay=delay;
-   if(delay>230)ui.hand.textContent='手認識の処理負荷が高いため、認識頻度を下げています。';
+   if(slowFrames===3&&delay===550)ui.hand.textContent='手認識の処理負荷が高いため、認識頻度を下げています。';
   }
   if(!landmarks){Gestures.step(gesture,null,[],openings,now);showHandPoint(null,'');clearHandOcclusion();handStatus('ready','手認識：手が見つかりません。明るい場所で手を映してください。');return;}
- lastHandsSeen=now;
   // The source video comes from XR8.onAttach. Coordinates are image-space only.
   const rect=ui.canvas.getBoundingClientRect();
   const points=HandMap.mapLandmarks(landmarks,{videoWidth:video.videoWidth,videoHeight:video.videoHeight,rect,mode:ui.alignment.value});
-  if(!points){clearHandOcclusion();showHandPoint(null,'');return;}
-  paintHandOcclusion(points);
-  const visible=projectMarkers().map(v=>v.valid?v:{x:-99999,y:-99999});
-  const event=Gestures.step(gesture,points,visible,openings,now);
+  if(!points){invalidateHandCoordinates();return;}
+  paintHandOcclusion(points,rect);
+  const visible=projectMarkers(rect).map(v=>v.valid?v:{x:-99999,y:-99999});
+  const event=Gestures.step(gesture,points,visible,openings,now,{gripRadius:Math.min(92,rect.width*.20)});
   handleGesture(event);
   if(event.kind==='tracking'||event.kind==='pinch-outside')handStatus('ready',event.kind==='tracking'?'手認識：手を検出。バルブに近づけてください。':'手認識：指を検出。バルブの近くでピンチしてください。');
- }catch(err){console.error('Hand frame processing stopped',err);try{landmarker?.close?.();}catch{}landmarker=null;handInitFailed=true;ui.handRetry.style.display='block';ui.hand.textContent='手認識が停止しました。タップ操作を使用してください。';handStatus('error','手認識：処理エラー。操作パネルから再試行');clearHandOcclusion();showHandPoint(null,'');}
+ }catch(err){console.error('Hand frame processing stopped',err);try{landmarker?.close?.();}catch{}landmarker=null;handInitFailed=true;ui.handRetry.style.display='block';Gestures.reset(gesture);ui.hand.textContent='手認識が停止しました。タップ操作を使用してください。';handStatus('error','手認識：処理エラー。操作パネルから再試行');clearHandOcclusion();showHandPoint(null,'');}
 }
 function animateFlow(){if(modelReady&&network)flowDisplay?.animate(performance.now());}
 function pipePipelineModule(){return {
@@ -443,8 +455,10 @@ function pipePipelineModule(){return {
    console.warn('Depth mask unavailable; gesture control remains enabled',err);
    ui.occlusionToggle.checked=false;occlusionFault=true;
   }
-  scene.add(new THREE.HemisphereLight(0xf3fffc,0x49605f,2.2));
-  const light=new THREE.DirectionalLight(0xffffff,1.5);light.position.set(-1,2,3);scene.add(light);
+  for(const light of xrLights)light.removeFromParent();
+  const hemisphere=new THREE.HemisphereLight(0xf3fffc,0x49605f,2.2);
+  const light=new THREE.DirectionalLight(0xffffff,1.5);light.position.set(-1,2,3);
+  xrLights=[hemisphere,light];scene.add(...xrLights);
   anchor=new THREE.Group();anchor.name='wallpipe-fixed-world-anchor';anchor.visible=false;scene.add(anchor);
   window.XR8.XrController.updateCameraProjectionMatrix({origin:camera.position,facing:camera.quaternion});
   buildNetwork();state('loading','空間を認識中');info('模様のある床や家具をゆっくり映してください。');updateQuickAction();
@@ -456,10 +470,31 @@ function pipePipelineModule(){return {
     ownedVideo.srcObject=sourceStream;video=ownedVideo;ownedVideo.play().catch(()=>{handStatus('error','手認識：映像の再生に失敗しました');});
   }
   handStatus('idle',video?'手認識：配管を配置すると起動します':'手認識：カメラ映像の取得を確認中');
-  if(video)scheduleHandSampling();
+  if(modelReady&&landmarker)scheduleHandSampling();
   if(modelReady&&!landmarker)initializeHandTracking();
  },
- onDetach:()=>{stopHandSampling();disposeHandOcclusion();handGeneration++;valveRevision++;try{landmarker?.close?.();}catch{}landmarker=null;clearHandOcclusion();if(ownedVideo){ownedVideo.pause();ownedVideo.srcObject=null;ownedVideo=null;}video=null;tracking=false;TrackingGate.update(trackingGate,'LIMITED',10,1);releaseAnchorResources();resetPlacement();showHandPoint(null,'');Gestures.reset(gesture);failAR('カメラ接続が終了しました。ページを再読み込みしてください。');ui.hand.textContent='ARが停止しました。再起動して配管を配置し直してください。';},
+ onDetach:()=>{stopHandSampling();disposeHandOcclusion();handGeneration++;valveRevision++;
+  const hadError=fatalError;
+  clearTimeout(trackingTimeout);
+  started=false;
+  try{landmarker?.close?.();}catch{}
+  landmarker=null;
+  if(ownedVideo){ownedVideo.pause();ownedVideo.srcObject=null;ownedVideo=null;}
+  video=null;tracking=false;TrackingGate.reset(trackingGate);
+  releaseAnchorResources();
+  for(const light of xrLights)light.removeFromParent();
+  xrLights=[];scene=null;camera=null;valves=[];network=null;
+  if(!hadError)resetPlacement();
+  modelReady=false;forcedPlacement=false;
+  ui.stage.classList.remove('running','ar-placed');
+  $('positionHud').hidden=true;
+  if(!hadError)failAR('カメラ接続が終了しました。ページを再読み込みしてください。');
+  else updateQuickAction();
+  ui.hand.textContent='ARが停止しました。再起動して配管を配置し直してください。';
+ },
+ onDeviceOrientationChange:invalidateHandCoordinates,
+ onCanvasSizeChange:invalidateHandCoordinates,
+ onVideoSizeChange:invalidateHandCoordinates,
  onUpdate:({processCpuResult})=>{
   if(fatalError)return;
   const reality=processCpuResult?.reality;
@@ -486,7 +521,18 @@ function pipePipelineModule(){return {
    }
    updateQuickAction();
   }
-  if(tracking||forcedPlacement){animateFlow();if(lastMaskUpdate&&performance.now()-lastMaskUpdate>750)clearHandOcclusion();}else{showHandPoint(null,'');clearHandOcclusion();Gestures.reset(gesture);if(modelReady)handStatus('idle','手認識：空間追跡の復帰待ち');}
+  if(modelReady&&anchor){
+   if(tracking){forcedPlacement=false;anchor.visible=true;}
+   else if(!forcedPlacement)anchor.visible=false;
+  }
+  if(tracking||forcedPlacement)animateFlow();
+  if(!tracking&&!forcedPlacement){
+   stopHandSampling();invalidateHandCoordinates();
+   if(modelReady)handStatus('idle','手認識：空間追跡の復帰待ち');
+  }else if(!handTimer)scheduleHandSampling();
+  if(lastMaskUpdate&&performance.now()-lastMaskUpdate>Math.max(260,handSampleDelay*1.6)){
+   invalidateHandCoordinates();
+  }
  },
  onCameraStatusChange:({status})=>{
   if(status==='failed')failAR('ブラウザのカメラ権限を確認して再試行してください。3Dプレビューも利用できます。');
@@ -512,7 +558,7 @@ function startAR(){
   if(session&&typeof session.catch==='function')session.catch(e=>failAR('カメラの利用環境を確認して再試行してください。',e));
   if(!fatalError)waitForTracking();
  }catch(err){
-  started=false;ui.stage.classList.remove('running');
+  ui.stage.classList.remove('running');
   failAR('カメラの利用環境を確認して再試行してください。3Dプレビューも利用できます。',err);
  }
 }
@@ -566,9 +612,28 @@ function rescan(){
 }
 ui.rescan.addEventListener('click',rescan);
 ui.occlusionToggle.addEventListener('change',()=>{if(!ui.occlusionToggle.checked)clearHandOcclusion();});
-window.addEventListener('resize',clearHandOcclusion);
+function invalidateHandCoordinates(){
+ Gestures.step(gesture,null,[],openings,performance.now());
+ clearHandOcclusion();showHandPoint(null,'');
+}
+window.addEventListener('resize',invalidateHandCoordinates);
+ui.alignment.addEventListener('change',invalidateHandCoordinates);
+if(!desktopPreview){
+ window.addEventListener('pagehide',()=>{if(started)stopXRSession();});
+ window.addEventListener('pageshow',event=>{if(event.persisted&&fatalError)window.location.reload();});
+}
 ui.handRetry.addEventListener('click',()=>{if(video&&!loadingHand){initializeHandTracking();}else ui.hand.textContent='先にARを開始し、配管を配置してください。';});
-document.addEventListener('visibilitychange',()=>{Gestures.reset(gesture);clearHandOcclusion();showHandPoint(null,'');lastInference=0;if(document.hidden&&started)ui.hand.textContent='アプリは一時停止中です。';else if(!document.hidden&&started)ui.hand.textContent=handInitFailed?'手認識を再試行するか、タッチで操作してください。':landmarker?'手認識が有効です。':'配管を配置すると手認識を準備します。';});
+document.addEventListener('visibilitychange',()=>{
+ invalidateHandCoordinates();lastInference=0;
+ if(document.hidden){
+  stopHandSampling();
+  if(started)ui.hand.textContent='アプリは一時停止中です。';
+ }else if(started){
+  scheduleHandSampling();
+  ui.hand.textContent=handInitFailed?'手認識を再試行するか、タッチで操作してください。':
+   landmarker?'手認識が有効です。':'配管を配置すると手認識を準備します。';
+ }
+});
 ui.quick.addEventListener('click',()=>{if(fatalError){window.location.reload();return;}if(!started)startAR();else if(!modelReady){if(tracking)placeModel();else if(trackingSlow)rescan();}});
 ui.reset.addEventListener('click',resetPlacement);
 $('forcePlace').addEventListener('click',()=>placeModel(true));
@@ -606,10 +671,12 @@ async function startDesktopPreview(){
  controls.minDistance=.7;controls.maxDistance=12;
  function resize(){
   const rect=ui.canvas.getBoundingClientRect();
+  if(!rect.width||!rect.height)return;
   renderer.setSize(rect.width,rect.height,false);
   camera.aspect=rect.width/rect.height;camera.updateProjectionMatrix();
  }
- window.addEventListener('resize',resize);resize();
+ const canvasObserver=new ResizeObserver(resize);
+ canvasObserver.observe(ui.canvas);resize();
  started=true;tracking=true;modelReady=true;
  ui.scale.value='1';ui.scaleOut.textContent='100%';
  ui.app.dataset.preview='true';
@@ -625,9 +692,11 @@ async function startDesktopPreview(){
  renderer.setAnimationLoop(()=>{
   controls.update();animateFlow();renderer.render(scene,camera);
  });
- window.addEventListener('pagehide',()=>{
+ window.addEventListener('pagehide',event=>{
+  if(event.persisted)return;
+  valveRevision++;canvasObserver.disconnect();
   renderer.setAnimationLoop(null);controls.dispose();releaseAnchorResources();renderer.dispose();
- },{once:true});
+ });
 }
 if(desktopPreview)startDesktopPreview().catch(error=>{
  failAR('3D表示を開始できません。WebGLと通信状況を確認してください。',error);

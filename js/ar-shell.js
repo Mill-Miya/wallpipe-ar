@@ -34,12 +34,20 @@ async function loadAR() {
     window.WallPipeDesktopPreview = document.documentElement.dataset.preview==='true' ||
       (!/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) &&
       !(navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+    if (!window.WallPipeDesktopPreview) {
+      // Keep the camera engine and SLAM download out of 3D-only previews.
+      for (const source of document.getElementById('xrDependencies').content.querySelectorAll('script')) {
+        const script = document.createElement('script');
+        for (const attr of source.attributes) script.setAttribute(attr.name, attr.value);
+        document.head.appendChild(script);
+      }
+    }
     window.THREE = await import('three');
     [window.WallPipeValveAssets, window.WallPipePipeAssets] = await Promise.all([
-      import('./valve-assets.js'),
-      import('./pipe-assets.js?rev=20261118-bend1')
+      import('./valve-assets.js?rev=quality1'),
+      import('./pipe-assets.js?rev=quality1')
     ]);
-    await import('./ar-hand.js?rev=20261122-ui7');
+    await import('./ar-hand.js?rev=quality1');
   } catch (error) {
     app.dataset.phase = 'error';
     document.getElementById('status').dataset.status = 'error';
@@ -47,6 +55,7 @@ async function loadAR() {
     document.getElementById('info').textContent = '通信を確認して再試行するか、3Dプレビューをご覧ください。';
     const retry = document.getElementById('quickAction');
     retry.textContent = 'ページを再読み込み';
+    retry.hidden = false;
     retry.disabled = false;
     retry.addEventListener('click', () => window.location.reload());
     console.error(error);

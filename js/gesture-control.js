@@ -9,7 +9,7 @@
  const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
  const angle=(a,b)=>Math.atan2(b.y-a.y,b.x-a.x);
  const deltaAngle=(a,b)=>Math.atan2(Math.sin(b-a),Math.cos(b-a));
- function createState(){return{held:-1,pinched:false,previousAngle:0,accum:0,startValue:0,hover:-1,hoverSince:0,hoverFired:false,cooldownUntil:0};}
+ function createState(){return{held:-1,pinched:false,rearm:false,previousAngle:0,accum:0,startValue:0,hover:-1,hoverSince:0,hoverFired:false,cooldownUntil:0};}
  function reset(state){Object.assign(state,createState());return state;}
  function nearest(point,valves,radius=72){let index=-1,best=radius;for(let i=0;i<valves.length;i++){const d=distance(point,valves[i]);if(d<best){best=d;index=i;}}return index;}
  function isOpenHand(points){
@@ -19,16 +19,28 @@
     distance(middle,wrist)>distance(middleJoint,wrist)*1.08 &&
     distance(points[4],index)>.58*palm;
  }
- function step(state,points,valves,openings,now){
-  if(!points||points.length<21){state.held=-1;state.pinched=false;state.hover=-1;state.hoverFired=false;return{kind:'lost'};}
+ function step(state,points,valves,openings,now,{gripRadius=158}={}){
+  if(!points||points.length<21){
+   state.rearm=state.rearm||state.pinched;
+   state.held=-1;state.pinched=false;state.hover=-1;state.hoverFired=false;
+   return{kind:'lost'};
+  }
   const palm=distance(points[0],points[9]);
-  if(palm<7){return{kind:'unreliable'};}
+  if(!Number.isFinite(palm)||palm<7){
+   step(state,null,valves,openings,now);
+   return{kind:'unreliable'};
+  }
   const tip={x:(points[4].x+points[8].x)/2,y:(points[4].y+points[8].y)/2};
-  const close=distance(points[4],points[8]) < palm*(state.pinched?.52:.36);
+  const close=distance(points[4],points[8]) < palm*((state.pinched||state.rearm)?.52:.36);
+  if(state.rearm){
+   if(close)return{kind:'pinch-outside',point:tip};
+   state.rearm=false;
+   return{kind:'release',index:-1,point:tip};
+  }
   const rotation=angle(points[0],points[9]);
   // Projected hand/valve centers differ from physical grip points. Allow a wider,
   // but bounded, image-space interaction zone; the nearest valve wins.
-  const nearby=nearest(tip,valves,Math.max(92,Math.min(158,palm*1.4)));
+  const nearby=nearest(tip,valves,Math.min(gripRadius,Math.max(92,palm*1.4)));
   if(close){
    state.hover=-1;state.hoverFired=false;
    if(!state.pinched){
@@ -44,8 +56,15 @@
     return{kind:'grab',index:nearby,point:tip};
    }
    if(state.held>=0){
-    state.accum+=deltaAngle(state.previousAngle,rotation);state.previousAngle=rotation;
-    const value=clamp(state.startValue+state.accum/(Math.PI/2),0,1);
+    const delta=deltaAngle(state.previousAngle,rotation);
+    if(Math.abs(delta)>.035){
+     state.previousAngle=rotation;
+     // A sudden palm-axis flip is usually a landmark tracking discontinuity.
+     if(Math.abs(delta)<Math.PI*.6)state.accum+=delta;
+    }
+    const range=Math.PI/2;
+    state.accum=clamp(state.accum,-state.startValue*range,(1-state.startValue)*range);
+    const value=clamp(state.startValue+state.accum/range,0,1);
     return{kind:'rotate',index:state.held,value,point:tip};
    }
    return{kind:'pinch-outside',point:tip};
