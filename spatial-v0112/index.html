@@ -4,71 +4,102 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>WallPipe AR v0.10.12 — 配管AR</title>
-<link rel="stylesheet" href="./style.css">
+<link rel="stylesheet" href="../css/ar.css?rev=quality1">
+<link rel="stylesheet" href="./style.css?rev=shell1">
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.1/examples/jsm/"}}</script>
 </head>
 <body>
-<main>
-<header>
-<h1>配管AR</h1>
-<p>WallPipe AR v0.10.12 · 試験拡張版</p>
-<nav class="actions" aria-label="表示を選ぶ">
-<a href="./index.html" aria-current="page">配管AR</a>
-<a href="./valve-ar.html">バルブAR</a>
-<a href="../pipe-preview.html">配管3D</a>
-<a href="./valve-viewer.html">バルブ3D</a>
-</nav>
-</header>
-<div id="view" aria-label="カメラと配管">
+<div id="stage"><div id="view" aria-label="カメラと配管">
 <video id="camera" autoplay playsinline muted aria-hidden="true"></video>
 <canvas id="image" hidden aria-hidden="true"></canvas>
 <canvas id="overlay" hidden aria-hidden="true"></canvas>
-</div>
+</div></div>
+<div id="targetReticle" aria-hidden="true"></div>
+<div class="app" id="app" data-phase="idle">
+  <header class="topbar">
+    <div class="brand">
+      <a class="maker" href="https://mill-miya.github.io/" target="_blank" rel="noopener noreferrer" aria-label="Mill-Miyaのポートフォリオ（新しいタブ）">
+        <picture><source media="(prefers-color-scheme: dark)" srcset="../assets/brand/r-logo-white.svg"><img src="../assets/brand/r-logo-black.svg" width="46" height="46" alt=""></picture>
+      </a>
+      <a class="brand-name" href="https://mill-miya.github.io/" target="_blank" rel="noopener noreferrer" aria-label="created by Mill-Miya — ポートフォリオ（新しいタブ）"><h1>WallPipe AR</h1><span>Created by Mill-Miya</span></a>
+    </div>
 
-<p id="status" role="status">iPhone Safariで端末を縦に持ち、カメラとモーションセンサーを許可してください。</p>
+    <a class="preview-link" href="../pipe-preview.html" target="_blank" rel="noopener noreferrer" aria-label="配管の3Dプレビュー（新しいタブ）">3Dプレビュー <span aria-hidden="true">↗︎</span></a>
+  </header>
 
-<div class="actions">
-<button id="start" type="button">カメラとセンサーを開始</button>
-<button id="stop" type="button" disabled>停止</button>
-<label>配置距離 <select id="distance">
+  <main class="workspace" aria-label="AR操作" tabindex="-1">
+    <div class="camera-hud"></div>
+    <div class="console">
+      <div class="dock">
+        <div class="status" data-status="ready" role="status" id="status"><span class="dot" aria-hidden="true"></span><span id="statusText">カメラはオフです</span></div>
+        <p id="info" role="status">カメラを許可して、仮想の配管を空間に配置します。</p>
+        <div class="actions">
+          <button id="start" class="btn primary" type="button">ARカメラを開始</button>
+          <button id="place" class="btn primary" type="button" hidden disabled>この向きに配管を配置</button>
+          <button id="reset" class="btn" type="button" hidden>配置を解除</button>
+          <button id="collapse" class="btn disclosure" type="button" aria-expanded="false" aria-controls="panel">設定と使い方</button>
+        </div>
+        <details>
+          <summary>起動版を選ぶ</summary>
+          <a class="text-link" href="../index.html">通常</a>
+          <a class="text-link" href="./index.html">試験拡張版</a>
+        </details>
+      </div>
+      <section class="panel" id="panel" aria-label="設定と使い方" hidden>
+        <nav class="section" aria-label="表示を選ぶ">
+          <a class="text-link" href="./valve-ar.html">バルブAR</a>
+          <a class="text-link" href="../pipe-preview.html">配管3D</a>
+          <a class="text-link" href="./valve-viewer.html">バルブ3D</a>
+        </nav>
+        <fieldset class="section" id="valves" disabled>
+          <legend>バルブ操作</legend>
+          <label for="valve">操作するバルブ</label>
+          <select id="valve"></select>
+          <div class="setting"><label for="opening">開度</label><input id="opening" type="range" min="0" max="100" value="100"><output id="openingOut" for="opening">100%</output></div>
+          <button id="toggle" type="button" class="btn">選択したバルブを閉める</button>
+          <p id="flow" class="readout" role="status"></p>
+        </fieldset>
+        <fieldset class="section">
+          <legend>配管の種類</legend>
+          <div class="grid3" role="group" aria-label="設備の種類">
+            <button class="btn" type="button" data-mode="water" aria-pressed="true">給水</button>
+            <button class="btn" type="button" data-mode="air" aria-pressed="false">空調</button>
+            <button class="btn" type="button" data-mode="plant" aria-pressed="false">工場</button>
+          </div>
+          <button class="btn" id="reloadAssets" type="button">3Dモデルを再読み込み</button>
+          <p id="assets" class="readout" role="status"></p>
+        </fieldset>
+        <details id="trackingSettings">
+          <summary>配置・空間認識</summary>
+          <div class="detail-body">
+            <label class="select-row">配置距離 <select id="distance">
 <option value=".8">0.8 m</option><option value="1.3" selected>1.3 m</option><option value="2">2.0 m</option>
 </select></label>
-<button id="place" type="button" disabled>配管を配置</button>
-</div>
-<div class="actions">
-<button id="checkpoint" type="button" disabled>測定点を記録</button>
-<button id="save" type="button" disabled>ログを保存</button>
-<a href="../">通常へ</a>
-<a href="../spatial-v0111/">立方体の試験版</a>
-</div>
-<div class="actions">
-<label>設備 <select id="system"><option value="water">給水</option><option value="air">空調</option><option value="plant">工場</option></select></label>
-<button id="reloadAssets" type="button">3Dモデルを再読み込み</button>
-</div>
-<p id="assets" role="status"></p>
-<fieldset id="valves" disabled>
-<legend>バルブ操作</legend>
-<p>画面のバルブをタップするか、開度を調整できます。</p>
-<div class="actions">
-<label>バルブ <select id="valve"></select></label>
-<label>開度 <input id="opening" type="range" min="0" max="100" value="100"></label><output id="openingOut" for="opening">100%</output>
-<button id="toggle" type="button">選択したバルブを閉める</button>
-</div>
-<p id="flow" role="status"></p>
-</fieldset>
-<details><summary>起動診断</summary><pre id="diagnostics">開始前</pre></details>
-<details>
-<summary>カメラの設定と比較手順</summary>
-<label>焦点距離（35 mm換算） <input id="focal" type="number" min="18" max="45" value="24" step="1"> mm</label>
-<p>開始後は一度静止し、次に模様のある方向を映しながら横へゆっくり動かしてください。「配管を配置」が有効になったら、机や壁と比べて位置を観察できます。</p>
+            <button id="stop" class="btn" type="button" disabled>停止</button>
+          </div>
+        </details>
+        <details>
+          <summary>起動診断</summary>
+          <div class="detail-body">
+            <pre id="diagnostics" class="readout">開始前</pre>
+            <button id="checkpoint" class="btn" type="button" disabled>測定点を記録</button>
+            <button id="save" class="btn" type="button" disabled>ログを保存</button>
+          </div>
+        </details>
+        <details>
+          <summary>使い方と動作環境</summary>
+          <div class="detail-body"><label class="select-row">焦点距離（35 mm換算） <input id="focal" type="number" min="18" max="45" value="24" step="1"> mm</label>
+<p>開始後は一度静止し、次に模様のある方向を映しながら横へゆっくり動かしてください。「この向きに配管を配置」が有効になったら、机や壁と比べて位置を観察できます。</p>
 <p>各距離で静止、50 cmの横移動、上方・側面・背面、方向転換からの復帰を比較します。測定点を押すとログに目印が付きます。</p>
-<p><a href="https://github.com/Mill-Miya/wallpipe-ar/blob/main/spatial-v0112/README.md">実験の仕様と検証手順</a></p>
-</details>
-<footer><a href="../">WallPipe AR</a> · <a href="https://mill-miya.github.io/">Mill-Miya</a></footer>
-</main>
+<p><a href="https://github.com/Mill-Miya/wallpipe-ar/blob/main/spatial-v0112/README.md">実験の仕様と検証手順</a></p></div>
+        </details>
+      </section>
+    </div>
+  </main>
+</div>
 <script src="../js/piping-engine.js"></script>
 <script src="../js/valve-placement.js"></script>
 <script src="../js/flow-visuals.js"></script>
-<script type="module" src="./app.mjs"></script>
+<script type="module" src="./app.mjs?rev=shell1"></script>
 </body>
 </html>

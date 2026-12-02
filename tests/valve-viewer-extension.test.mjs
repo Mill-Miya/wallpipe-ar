@@ -28,6 +28,7 @@ try {
       };
     });
     await page.goto(base + '/spatial-v0112/index.html');
+    await page.locator('#collapse').click();
     await page.getByRole('navigation', {name:'表示を選ぶ'}).getByRole('link', {name:'バルブ3D'}).click();
     const canvas = page.locator('#model');
     const status = page.locator('#viewerStatus');

@@ -1,12 +1,15 @@
 import * as THREE from 'three';
+import './shell.mjs';
 const valveMode = document.body.dataset.model === 'valve';
 const modelName = valveMode ? 'バルブ' : '配管';
+const desktop = !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) &&
+  !(navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const createModel = valveMode
   ? (await import('./valve-ar.mjs')).createValve
   : (await import('./pipes.mjs')).createPipes;
 
 const el = Object.fromEntries(['view','image','overlay','camera','status','start','stop','place',
-  'distance','focal','checkpoint','save','diagnostics'].map(id => [id, document.getElementById(id)]));
+  'distance','focal','checkpoint','save','diagnostics','app','stage','statusText','info','reset','collapse'].map(id => [id, document.getElementById(id)]));
 const capture = document.createElement('canvas');
 const image = el.image.getContext('2d');
 const pixels = capture.getContext('2d', { willReadFrequently: true });
@@ -19,15 +22,36 @@ const forward = new THREE.Vector3();
 const screenCenter = new THREE.Vector3();
 const origin = new THREE.Vector3();
 const limit = 3600;
-let renderer, session, records, count = 0;
+let renderer, session, records, count = 0, previewFrame = 0;
 const model = createModel(scene, camera, el.overlay, () => {
+  if (desktop) queuePreview();
   if (!session) return;
   el.place.disabled = !session.pose || !model.ready();
   renderPose(session, session.pose);
+  updateShell();
 });
 
 function status(text) {
-  el.status.textContent = text;
+  if (el.info.textContent !== text) el.info.textContent = text;
+}
+
+function updateShell() {
+  const placed = Boolean(session?.placed);
+  const ready = Boolean(session?.pose && model.ready());
+  if (desktop) return;
+  el.app.dataset.phase = placed ? 'placed' : ready ? 'place' : session ? 'scanning' : 'idle';
+  el.status.dataset.status = ready || !session ? 'ready' : 'loading';
+  const label = placed ? modelName + 'を配置しました' :
+    ready ? modelName + 'を配置できます' : session ? '空間を認識中' : 'カメラはオフです';
+  if (el.statusText.textContent !== label) el.statusText.textContent = label;
+  const panelLabel = placed && !valveMode ? 'バルブ・設定' : '設定と使い方';
+  if (el.collapse.textContent !== panelLabel) el.collapse.textContent = panelLabel;
+  el.stage.classList.toggle('running', Boolean(session));
+  el.stage.classList.toggle('can-place', ready && !placed);
+  el.start.hidden = Boolean(session);
+  el.place.hidden = !ready || placed;
+  el.reset.hidden = !placed;
+  el.distance.disabled = placed;
 }
 
 function log(event, values = {}) {
@@ -91,6 +115,7 @@ function stopTracking(current, note) {
   el.place.disabled = el.checkpoint.disabled = true;
   renderPose(current, null);
   status(note);
+  updateShell();
   log('tracking-stopped', { diagnostics: showDiagnostics(current) });
 }
 
@@ -107,12 +132,14 @@ function stop(note = '停止しました。') {
     log('stop', { note, diagnostics: showDiagnostics(current) });
   }
   el.camera.srcObject = null;
+  el.view.classList.remove('has-camera');
   el.image.hidden = el.overlay.hidden = true;
   renderer?.clear();
   model.display?.(false);
   el.start.disabled = el.focal.disabled = false;
   el.place.disabled = el.checkpoint.disabled = el.stop.disabled = true;
   status(note);
+  updateShell();
 }
 
 function applyPose(pose) {
@@ -157,6 +184,7 @@ function acceptPose(current, result) {
   el.place.disabled = !tracked || !model.ready();
   el.checkpoint.disabled = !current.placed || !tracked;
   const center = renderPose(current, current.pose);
+  updateShell();
   if (tracked) {
     status(current.placed ? `追跡中。固定物と${modelName}の位置を比べてください。` :
       `追跡中。距離を選び、${modelName}を配置してください。`);
@@ -290,8 +318,8 @@ function frame(current, now, metadata) {
     const ratio = 360 / Math.min(video.videoWidth, video.videoHeight);
     capture.width = el.image.width = Math.round(video.videoWidth * ratio);
     capture.height = el.image.height = Math.round(video.videoHeight * ratio);
-    el.view.style.aspectRatio = video.videoWidth + ' / ' + video.videoHeight;
-    el.view.style.maxWidth = 'min(100%, ' + (60 * video.videoWidth / video.videoHeight) + 'svh)';
+    el.view.style.setProperty('--video-aspect', video.videoWidth / video.videoHeight);
+    el.view.classList.add('has-camera');
   }
   if (metadata) {
     current.callbackMediaTime = mediaTime;
@@ -419,6 +447,7 @@ el.start.addEventListener('click', async () => {
     }
     showDiagnostics(current);
   }, 350);
+  updateShell();
   log('start', { diagnostics: showDiagnostics(current) });
   motionRequest.then(answer => {
     if (session !== current) return;
@@ -489,9 +518,17 @@ el.place.addEventListener('click', () => {
   const distance = Number(el.distance.value);
   anchor.copy(cameraWorldPosition).addScaledVector(forward, distance);
   current.placed = true;
+  updateShell();
   el.checkpoint.disabled = false;
   log('placement', { distance, tNs: current.pose.t, anchorWorld: anchor.toArray(), pose: current.pose.camera });
   renderPose(current, current.pose);
+});
+el.reset.addEventListener('click', () => {
+  if (!session) return;
+  session.placed = false;
+  el.checkpoint.disabled = true;
+  renderPose(session, null);
+  updateShell();
 });
 el.checkpoint.addEventListener('click', () => {
   if (!session?.pose || performance.now() - session.poseAt > 350) return;
@@ -509,3 +546,55 @@ el.save.addEventListener('click', () => {
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 });
+
+function queuePreview() {
+  if (!renderer || previewFrame) return;
+  previewFrame = requestAnimationFrame(now => {
+    previewFrame = 0;
+    model.animate(now);
+    renderer.render(scene, camera);
+    if (!valveMode && model.ready()) queuePreview();
+  });
+}
+
+async function startPreview() {
+  el.start.hidden = true;
+  document.getElementById('trackingSettings').hidden = true;
+  document.getElementById('diagnostics').closest('details').hidden = true;
+  try {
+    const {OrbitControls} = await import('three/addons/controls/OrbitControls.js');
+    renderer = new THREE.WebGLRenderer({canvas: el.overlay, antialias: true});
+    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+    scene.background = new THREE.Color('#e1e7e3');
+    el.overlay.hidden = false;
+    camera.up.set(0, 0, 1);
+    const controls = new OrbitControls(camera, el.overlay);
+    controls.enablePan = false;
+    controls.addEventListener('change', queuePreview);
+    model.orient(new THREE.Vector3(0, -1, 0));
+    model.display?.(true);
+    function resize() {
+      camera.aspect = innerWidth / Math.max(1, innerHeight);
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight, false);
+      queuePreview();
+    }
+    const distance = (valveMode ? 1 : 3.4) * Math.max(1, .9 / (innerWidth / innerHeight));
+    camera.position.set(distance * .15, distance, distance * .16);
+    controls.update();
+    addEventListener('resize', resize);
+    resize();
+    el.app.dataset.phase = 'placed';
+    el.app.dataset.preview = 'true';
+    el.statusText.textContent = '3Dプレビュー';
+    if (!valveMode) el.collapse.textContent = 'バルブ・設定';
+    status('ドラッグで回転し、ホイールやピンチで拡大縮小できます。');
+  } catch {
+    el.app.dataset.phase = 'error';
+    el.status.dataset.status = 'error';
+    el.statusText.textContent = '3D表示を利用できません';
+    status('WebGLを使えるブラウザで開いてください。');
+  }
+}
+
+if (desktop) startPreview();

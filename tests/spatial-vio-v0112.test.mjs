@@ -20,6 +20,9 @@ try {
     } }));
   }
   assert((await engine.goto(url))?.ok());
+  await engine.locator('#app[data-preview="true"]').waitFor();
+  assert(await engine.locator('#overlay').isVisible());
+  assert(await engine.locator('#start').isHidden());
   assert.equal(await engine.evaluate(() => new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./vio-worker.mjs', location.href), { type: 'module' });
     const timeout = setTimeout(() => { worker.terminate(); reject(new Error('VIO engine timeout')); }, 20000);
@@ -31,7 +34,7 @@ try {
   await engine.close();
   console.log('PASS genuine WebAssembly boots in a Chromium module worker');
 
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, acceptDownloads: true });
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, userAgent: 'iPhone Safari', acceptDownloads: true });
   await page.addInitScript(() => {
     const originalCallback = HTMLVideoElement.prototype.requestVideoFrameCallback;
     HTMLVideoElement.prototype.requestVideoFrameCallback = function (callback) {
@@ -77,31 +80,37 @@ try {
   assert((await page.goto(url))?.ok());
   assert.match(await page.title(), /v0\.10\.12/);
   const action = name => page.getByRole('button', { name, exact: true });
-  const start = action('カメラとセンサーを開始');
+  const start = action('ARカメラを開始');
   await page.evaluate(() => { window.testMotionPermission = 'denied'; });
   await start.click();
   await page.getByText('モーションセンサーの許可が必要です。', { exact:true }).waitFor();
   await page.waitForFunction(() => document.querySelector('#camera').currentTime > 0);
   assert(await page.locator('#camera').isVisible());
+  if (!(await page.locator('#panel').isVisible())) await page.locator('#collapse').click();
+  if (!(await action('停止').isVisible())) await page.getByText('配置・空間認識', {exact:true}).click();
   await action('停止').click();
   await page.evaluate(() => { window.testMotionPermission = 'granted'; window.blackFrame = true; document.querySelector('#camera').testNotified = false; });
   await start.click();
+  if (!(await page.locator('#panel').isVisible())) await page.locator('#collapse').click();
   await page.getByText("起動診断", {exact:true}).click();
   await page.getByText(/黒画像の疑い/).waitFor();
   assert(await page.locator('#camera').isVisible());
   assert(await page.locator('#image').isHidden());
-  assert(await action('配管を配置').isDisabled());
+  assert(await page.locator('#place').isHidden());
   await page.evaluate(() => { window.releaseWorker(); window.blackFrame = false; });
-  await action('配管を配置').click();
+  await page.locator('#stage.can-place').waitFor();
+  assert(await page.locator('#targetReticle').isVisible());
+  await action('この向きに配管を配置').click();
+  assert(await action('配置を解除').isVisible());
   assert(await page.locator('#image').isVisible());
   await action('測定点を記録').click();
   await page.getByText('通水系統 3 / 3', {exact: true}).waitFor();
   await action('選択したバルブを閉める').click();
   await page.getByText('通水系統 2 / 3', {exact: true}).waitFor();
-  await page.locator('#system').selectOption('air');
+  await action('空調').click();
   await page.getByText('3Dモデル準備済み', {exact:true}).waitFor();
   assert(await page.locator('#overlay').isVisible());
-  await page.locator('#system').selectOption('plant');
+  await action('工場').click();
   await page.getByText('3Dモデル準備済み', {exact:true}).waitFor();
   assert(await page.locator('#overlay').isVisible());
   await page.evaluate(() => { window.vioPose.camera[4] = .5; });
@@ -122,6 +131,8 @@ try {
   await page.evaluate(() => { window.vioPose.resets++; window.vioPose.status = 'track'; });
   await page.getByText('追跡中。距離を選び、配管を配置してください。').waitFor();
   assert(await action('測定点を記録').isDisabled());
+  if (!(await page.locator('#panel').isVisible())) await page.locator('#collapse').click();
+  if (!(await action('停止').isVisible())) await page.getByText('配置・空間認識', {exact:true}).click();
   await action('停止').click();
   assert.equal(await page.evaluate(() => window.testStream.getTracks()[0].readyState), 'ended');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
