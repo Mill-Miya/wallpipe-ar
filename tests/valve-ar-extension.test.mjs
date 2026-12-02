@@ -98,7 +98,7 @@ try {
   await page.getByText(/黒画像の疑い/).waitFor();
   assert(await page.locator('#camera').isVisible());
   assert(await page.locator('#image').isHidden());
-  assert(await action('この向きにバルブを配置').isDisabled());
+  assert(await page.locator('#place').isHidden());
   await page.evaluate(() => { window.releaseWorker(); window.blackFrame = false; });
   await action('この向きにバルブを配置').click();
   assert(await page.locator('#image').isVisible());

@@ -96,7 +96,7 @@ try {
   await page.getByText(/黒画像の疑い/).waitFor();
   assert(await page.locator('#camera').isVisible());
   assert(await page.locator('#image').isHidden());
-  assert(await action('この向きに配管を配置').isDisabled());
+  assert(await page.locator('#place').isHidden());
   await page.evaluate(() => { window.releaseWorker(); window.blackFrame = false; });
   await page.locator('#stage.can-place').waitFor();
   assert(await page.locator('#targetReticle').isVisible());
