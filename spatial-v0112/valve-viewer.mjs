@@ -1,3 +1,5 @@
+import { valveFragment } from './valve-shader.mjs';
+
 /* Renderer and input controls from the approved valve viewer prototype. */
 function init() {
   const info = {
@@ -41,7 +43,7 @@ function init() {
   if (!gl && !ctx) throw new Error('描画コンテキストを取得できません。');
   canvas.dataset.renderer = gl ? 'webgl' : 'canvas2d';
   const vs = `attribute vec3 aPosition;attribute vec3 aNormal;uniform mat4 uVP;uniform vec3 uCenter;uniform float uScale;varying vec3 vP;varying vec3 vN;void main(){vP=(aPosition-uCenter)*uScale;vN=aNormal;gl_Position=uVP*vec4(vP,1.0);}`;
-  const fs = `precision mediump float;uniform vec3 uColor;uniform vec3 uEye;varying vec3 vP;varying vec3 vN;void main(){vec3 n=normalize(vN);if(!gl_FrontFacing)n=-n;vec3 l=normalize(vec3(0.45,-0.65,1.0));vec3 f=normalize(vec3(-0.85,0.35,0.55));vec3 v=normalize(uEye-vP);float d=max(dot(n,l),0.0);float d2=max(dot(n,f),0.0);float spec=pow(max(dot(n,normalize(l+v)),0.0),30.0);vec3 c=uColor*(0.62+0.43*d+0.18*d2)+vec3(0.18)*spec;gl_FragColor=vec4(clamp(c,0.0,1.0),1.0);}`;
+
   function shader(type, src) {
     const s = gl.createShader(type);
     gl.shaderSource(s, src);
@@ -56,7 +58,7 @@ function init() {
     try {
       pr = gl.createProgram();
       gl.attachShader(pr, shader(gl.VERTEX_SHADER, vs));
-      gl.attachShader(pr, shader(gl.FRAGMENT_SHADER, fs));
+      gl.attachShader(pr, shader(gl.FRAGMENT_SHADER, valveFragment));
       gl.linkProgram(pr);
       if (!gl.getProgramParameter(pr, gl.LINK_STATUS))
         throw Error(gl.getProgramInfoLog(pr));

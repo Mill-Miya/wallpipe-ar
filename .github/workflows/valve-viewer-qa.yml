@@ -3,7 +3,11 @@ on:
   pull_request:
     paths:
       - 'spatial-v0112/index.html'
-      - 'spatial-v0112/valve-viewer.*'
+      - 'spatial-v0112/valve-*.mjs'
+      - 'spatial-v0112/valve-*.html'
+      - 'spatial-v0112/valve-viewer.css'
+      - 'spatial-v0112/app.mjs'
+      - 'tests/valve-ar-extension.test.mjs'
       - 'tests/valve-viewer-extension.test.mjs'
       - 'spatial-v0112/valve-data/**'
       - '.github/workflows/valve-viewer-qa.yml'
@@ -25,3 +29,4 @@ jobs:
           node tools/serve-preview.mjs >/tmp/valve-viewer.log 2>&1 &
           sleep 2
           node tests/valve-viewer-extension.test.mjs
+          node tests/valve-ar-extension.test.mjs
