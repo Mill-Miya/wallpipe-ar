@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>バルブAR | WallPipe AR v0.10.12</title>
+<link rel="stylesheet" href="./style.css">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.1/examples/jsm/"}}</script>
+</head>
+<body data-model="valve">
+<main>
+<header>
+<h1>バルブAR</h1>
+<p>WallPipe AR v0.10.12 · 試験拡張版</p>
+<nav class="actions" aria-label="表示を選ぶ">
+<a href="./index.html">配管AR</a>
+<a href="./valve-ar.html" aria-current="page">バルブAR</a>
+<a href="../pipe-preview.html">配管3D</a>
+<a href="./valve-viewer.html">バルブ3D</a>
+</nav>
+</header>
+<div id="view" aria-label="カメラとバルブ">
+<video id="camera" autoplay playsinline muted aria-hidden="true"></video>
+<canvas id="image" hidden aria-hidden="true"></canvas>
+<canvas id="overlay" hidden aria-hidden="true"></canvas>
+</div>
+
+<p id="status" role="status">iPhone Safariで端末を縦に持ち、カメラとモーションセンサーを許可してください。</p>
+
+<div class="actions">
+<button id="start" type="button">カメラとセンサーを開始</button>
+<button id="stop" type="button" disabled>停止</button>
+<label>配置距離 <select id="distance">
+<option value=".50">0.50 m</option><option value=".65" selected>0.65 m</option><option value=".9">0.90 m</option>
+</select></label>
+<button id="place" type="button" disabled>バルブを配置</button>
+</div>
+<div class="actions">
+<button id="checkpoint" type="button" disabled>測定点を記録</button>
+<button id="save" type="button" disabled>ログを保存</button>
+<a href="../">通常へ</a>
+<a href="../spatial-v0111/">立方体の試験版</a>
+</div>
+<div class="actions">
+<label>バルブ <select id="valveKind">
+<option value="ball">ボール弁</option><option value="gate">仕切弁</option>
+<option value="butterfly">バタフライ弁</option><option value="control">調節弁</option>
+</select></label>
+<label>表示サイズ <select id="valveScale">
+<option value=".75">75%</option><option value="1" selected>100%</option><option value="1.25">125%</option>
+</select></label>
+</div>
+<p id="assets" role="status"></p>
+<p>100%は教育模型の寸法です。近すぎて全体が入らないときは、距離を広げるか表示サイズを下げてください。</p>
+<details><summary>起動診断</summary><pre id="diagnostics">開始前</pre></details>
+<details>
+<summary>カメラの設定と比較手順</summary>
+<label>焦点距離（35 mm換算） <input id="focal" type="number" min="18" max="45" value="24" step="1"> mm</label>
+<p>開始後は一度静止し、次に模様のある方向を映しながら横へゆっくり動かしてください。「バルブを配置」が有効になったら、机や壁と比べて位置を観察できます。</p>
+<p>配置後は端末をゆっくり動かすと側面や背面を観察できます。測定点を押すとログに目印が付きます。</p>
+<p><a href="https://github.com/Mill-Miya/wallpipe-ar/blob/main/spatial-v0112/README.md">実験の仕様と検証手順</a></p>
+</details>
+<footer><a href="../">WallPipe AR</a> · <a href="https://mill-miya.github.io/">Mill-Miya</a></footer>
+</main>
+<script type="module" src="./app.mjs"></script>
+</body>
+</html>

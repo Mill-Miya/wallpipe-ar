@@ -1,5 +1,9 @@
 import * as THREE from 'three';
-import {createPipes} from './pipes.mjs';
+const valveMode = document.body.dataset.model === 'valve';
+const modelName = valveMode ? 'バルブ' : '配管';
+const createModel = valveMode
+  ? (await import('./valve-ar.mjs')).createValve
+  : (await import('./pipes.mjs')).createPipes;
 
 const el = Object.fromEntries(['view','image','overlay','camera','status','start','stop','place',
   'distance','focal','checkpoint','save','diagnostics'].map(id => [id, document.getElementById(id)]));
@@ -16,9 +20,9 @@ const screenCenter = new THREE.Vector3();
 const origin = new THREE.Vector3();
 const limit = 3600;
 let renderer, session, records, count = 0;
-const pipes = createPipes(scene, camera, el.overlay, () => {
+const model = createModel(scene, camera, el.overlay, () => {
   if (!session) return;
-  el.place.disabled = !session.pose || !pipes.ready();
+  el.place.disabled = !session.pose || !model.ready();
   renderPose(session, session.pose);
 });
 
@@ -105,7 +109,7 @@ function stop(note = '停止しました。') {
   el.camera.srcObject = null;
   el.image.hidden = el.overlay.hidden = true;
   renderer?.clear();
-  pipes.display(false);
+  model.display?.(false);
   el.start.disabled = el.focal.disabled = false;
   el.place.disabled = el.checkpoint.disabled = el.stop.disabled = true;
   status(note);
@@ -120,13 +124,13 @@ function applyPose(pose) {
 function renderPose(current, pose) {
   const visible = Boolean(current.placed && pose && renderer);
   el.image.hidden = el.overlay.hidden = !visible;
-  pipes.display(visible);
+  model.display?.(visible);
   if (!visible) return null;
   renderer.clear();
   applyPose(pose);
   camera.position.copy(cameraWorldPosition).sub(anchor);
   camera.updateMatrixWorld();
-  pipes.animate(performance.now());
+  model.animate(performance.now());
   renderer.render(scene, camera);
   if (screenCenter.copy(origin).applyMatrix4(camera.matrixWorldInverse).z >= 0) return null;
   return screenCenter.copy(origin).project(camera).toArray().slice(0, 2);
@@ -150,12 +154,12 @@ function acceptPose(current, result) {
     result.camera.every(Number.isFinite) && Math.abs(Math.hypot(...result.camera.slice(0, 4)) - 1) < .05;
   current.pose = tracked ? result : null;
   current.poseAt = performance.now();
-  el.place.disabled = !tracked || !pipes.ready();
+  el.place.disabled = !tracked || !model.ready();
   el.checkpoint.disabled = !current.placed || !tracked;
   const center = renderPose(current, current.pose);
   if (tracked) {
-    status(current.placed ? '追跡中。固定物と配管の位置を比べてください。' :
-      '追跡中。距離を選び、配管を配置してください。');
+    status(current.placed ? `追跡中。固定物と${modelName}の位置を比べてください。` :
+      `追跡中。距離を選び、${modelName}を配置してください。`);
   } else if (restart || result.status === 'coast') {
     status('映像による追跡を喪失しました。周囲の模様をゆっくり映してください。');
   } else {
@@ -478,8 +482,8 @@ el.place.addEventListener('click', () => {
   if (!current?.pose || performance.now() - current.poseAt > 350) return;
   applyPose(current.pose);
   forward.set(0, 0, -1).applyQuaternion(camera.quaternion);
-  if (!pipes.ready() || !pipes.orient(forward)) {
-    status('端末を壁の方向へ向けてから配置してください。');
+  if (!model.ready() || !model.orient(forward)) {
+    status(valveMode ? '端末を正面に向けてから配置してください。' : '端末を壁の方向へ向けてから配置してください。');
     return;
   }
   const distance = Number(el.distance.value);

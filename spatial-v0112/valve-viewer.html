@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>バルブ3D | WallPipe AR 試験拡張版</title>
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="./valve-viewer.css">
+</head>
+<body>
+<header>
+  <a class="brand" href="https://mill-miya.github.io/">
+    <img src="../assets/brand/r-logo-black.svg" width="46" height="46" alt="">
+    <span><strong>WallPipe AR</strong><small>Created by Mill-Miya</small></span>
+  </a>
+  <nav aria-label="表示を選ぶ">
+    <a href="./index.html">配管AR</a>
+    <a href="./valve-ar.html">バルブAR</a>
+    <a href="../pipe-preview.html">配管3D</a>
+    <a href="./valve-viewer.html" aria-current="page">バルブ3D</a>
+  </nav>
+</header>
+<main>
+  <div class="intro"><h1>バルブ3D</h1><p>バルブの外観を自由な角度から観察できます。</p></div>
+  <section class="viewer" aria-label="3Dプレビュー">
+    <div id="stage">
+      <canvas id="model" tabindex="0" aria-label="バルブ3Dモデル" aria-describedby="hint"></canvas>
+      <div class="model-name"><small id="english">Ball valve</small><strong id="modelName">ボール弁</strong></div>
+      <p id="error" hidden>このブラウザではバルブを表示できません。</p>
+      <button id="resetView" type="button" disabled>視点リセット</button>
+    </div>
+    <p id="hint">ドラッグで回転。ピンチ・ホイールで拡大縮小。キーボードでは矢印、＋／−、Homeを使用できます。</p>
+    <p id="viewerStatus" role="status">モデルを読み込み中…</p>
+  </section>
+  <aside>
+    <h2>バルブを選択</h2>
+    <div class="kinds" role="group" aria-label="バルブの種類">
+      <button type="button" data-kind="ball" aria-pressed="true">ボール弁</button>
+      <button type="button" data-kind="gate" aria-pressed="false">仕切弁</button>
+      <button type="button" data-kind="butterfly" aria-pressed="false">バタフライ弁</button>
+      <button type="button" data-kind="control" aria-pressed="false">調節弁</button>
+    </div>
+    <h2 id="detailName">ボール弁</h2>
+    <p id="description"></p>
+    <p class="note">外観観察用の教育模型です。全開相当の形状を表示します。</p>
+    <a href="../valve-preview.html">開度を操作できる従来のバルブプレビュー</a>
+  </aside>
+</main>
+<script type="module" src="./valve-viewer.mjs"></script>
+</body>
+</html>
