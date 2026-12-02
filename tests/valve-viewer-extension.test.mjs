@@ -8,7 +8,7 @@ const browser = await chromium.launch({
   args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']
 });
 try {
-  for (const mobile of [false, true]) {
+  for (const [mobile, fallback] of [[false, false], [true, false], [true, true]]) {
     const page = await browser.newPage({
       viewport: mobile ? {width:390,height:844} : {width:1200,height:850},
       isMobile: mobile, hasTouch: mobile
@@ -21,12 +21,20 @@ try {
       if (navigator.mediaDevices) navigator.mediaDevices.getUserMedia = () => window.recordPermissionRequest('camera');
       if (window.DeviceMotionEvent) DeviceMotionEvent.requestPermission = () => window.recordPermissionRequest('motion');
     });
+    if (fallback) await page.addInitScript(() => {
+      const getContext = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (name, ...args) {
+        return name === 'webgl' ? null : getContext.call(this, name, ...args);
+      };
+    });
     await page.goto(base + '/spatial-v0112/index.html');
     await page.getByRole('navigation', {name:'表示を選ぶ'}).getByRole('link', {name:'バルブ3D'}).click();
     const canvas = page.locator('#model');
     const status = page.locator('#viewerStatus');
     const reset = page.getByRole('button', {name:'視点リセット'});
-    await status.getByText('ボール弁を表示中', {exact:true}).waitFor();
+    const suffix = fallback ? '（簡易描画）' : '';
+    await status.getByText('ボール弁を表示中' + suffix, {exact:true}).waitFor();
+    assert.equal(await canvas.getAttribute('data-renderer'), fallback ? 'canvas2d' : 'webgl');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     const snapshot = async () => createHash('sha256').update(await canvas.screenshot()).digest('hex');
     const reference = await canvas.screenshot();
@@ -53,7 +61,7 @@ try {
     for (const name of ['仕切弁', 'バタフライ弁', '調節弁', 'ボール弁']) {
       const option = page.getByRole('button', {name, exact:true});
       await option.click();
-      await status.getByText(name + 'を表示中', {exact:true}).waitFor();
+      await status.getByText(name + 'を表示中' + suffix, {exact:true}).waitFor();
       assert.equal(await option.getAttribute('aria-pressed'), 'true');
       if (name !== 'ボール弁') assert.notEqual(await snapshot(), baseline);
     }
@@ -99,7 +107,7 @@ try {
     assert.deepEqual(errors, []);
     assert.deepEqual(permissions, []);
     await page.close();
-    console.log('PASS valve WebGL viewer:', mobile ? 'mobile touch rotation and pinch' : 'desktop keyboard and wheel');
+    console.log('PASS valve viewer:', fallback ? 'Canvas 2D fallback' : mobile ? 'mobile touch rotation and pinch' : 'desktop keyboard and wheel');
   }
 } finally {
   await browser.close();

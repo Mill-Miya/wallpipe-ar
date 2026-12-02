@@ -6,7 +6,6 @@
 <title>バルブ3D | WallPipe AR 試験拡張版</title>
 <meta name="robots" content="noindex">
 <link rel="stylesheet" href="./valve-viewer.css">
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.1/examples/jsm/"}}</script>
 </head>
 <body>
 <header>
@@ -26,6 +25,7 @@
     <div id="stage">
       <canvas id="model" tabindex="0" aria-label="バルブ3Dモデル" aria-describedby="hint"></canvas>
       <div class="model-name"><small id="english">Ball valve</small><strong id="modelName">ボール弁</strong></div>
+      <p id="error" hidden>このブラウザではバルブを表示できません。</p>
       <button id="resetView" type="button" disabled>視点リセット</button>
     </div>
     <p id="hint">ドラッグで回転。ピンチ・ホイールで拡大縮小。キーボードでは矢印、＋／−、Homeを使用できます。</p>

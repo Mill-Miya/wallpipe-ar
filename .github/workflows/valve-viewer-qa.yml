@@ -5,8 +5,7 @@ on:
       - 'spatial-v0112/index.html'
       - 'spatial-v0112/valve-viewer.*'
       - 'tests/valve-viewer-extension.test.mjs'
-      - 'js/valve-assets.js'
-      - 'assets/valves/**'
+      - 'spatial-v0112/valve-data/**'
       - '.github/workflows/valve-viewer-qa.yml'
 permissions:
   contents: read

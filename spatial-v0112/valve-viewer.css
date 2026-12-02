@@ -62,3 +62,4 @@ button { font: inherit; color: inherit; cursor: pointer; }
   #stage { height: clamp(265px, 47svh, 470px); }
   .kinds { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+#error { position: absolute; inset: 25% 12% auto; padding: 12px; background: white; }
