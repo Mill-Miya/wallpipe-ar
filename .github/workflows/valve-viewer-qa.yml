@@ -1,0 +1,28 @@
+name: WallPipe valve viewer QA
+on:
+  pull_request:
+    paths:
+      - 'spatial-v0112/index.html'
+      - 'spatial-v0112/valve-viewer.*'
+      - 'tests/valve-viewer-extension.test.mjs'
+      - 'js/valve-assets.js'
+      - 'assets/valves/**'
+      - '.github/workflows/valve-viewer-qa.yml'
+permissions:
+  contents: read
+jobs:
+  chromium:
+    runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --no-audit --no-fund playwright@1.56.1
+      - run: |
+          node tools/serve-preview.mjs >/tmp/valve-viewer.log 2>&1 &
+          sleep 2
+          node tests/valve-viewer-extension.test.mjs
