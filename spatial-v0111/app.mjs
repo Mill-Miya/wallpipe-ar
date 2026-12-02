@@ -1,0 +1,499 @@
+import * as THREE from 'three';
+
+const el = Object.fromEntries(['view','image','overlay','camera','status','start','stop','place',
+  'distance','focal','checkpoint','save','diagnostics'].map(id => [id, document.getElementById(id)]));
+const capture = document.createElement('canvas');
+const image = el.image.getContext('2d');
+const pixels = capture.getContext('2d', { willReadFrequently: true });
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera();
+const cube = new THREE.Mesh(new THREE.BoxGeometry(.18, .18, .18),
+  [0xe0605a,0x822d39,0x57bd79,0x285c44,0x65aaff,0x273881]
+    .map(color => new THREE.MeshBasicMaterial({color})));
+scene.add(cube);
+
+const halfTurn = new THREE.Quaternion(1, 0, 0, 0);
+const cameraWorldPosition = new THREE.Vector3();
+const anchor = new THREE.Vector3();
+const forward = new THREE.Vector3();
+const screenCenter = new THREE.Vector3();
+const origin = new THREE.Vector3();
+const limit = 3600;
+let renderer, session, records, count = 0;
+
+function status(text) {
+  el.status.textContent = text;
+}
+
+function log(event, values = {}) {
+  records[count++ % limit] = { event, atMs: performance.now(), ...values };
+  el.save.disabled = false;
+}
+
+function isPortrait() {
+  return ((screen.orientation?.angle ?? window.orientation ?? 0) + 360) % 360 === 0;
+}
+
+const diagnostics = current => ({
+  camera: current.cameraState,
+  track: current.stream?.getVideoTracks()[0]?.readyState ?? null,
+  muted: current.stream?.getVideoTracks()[0]?.muted ?? null,
+  videoReadyState: el.camera.readyState,
+  size: [el.camera.videoWidth, el.camera.videoHeight],
+  videoFrames: current.videoFrames,
+  callbacks: current.callbacks,
+  polledFrames: current.polledFrames,
+  duplicates: current.duplicates,
+  canvas: current.canvasState,
+  luminance: current.luminance ?? null,
+  imuEvents: current.imuEvents,
+  imuSamples: current.imuSamples,
+  wasm: current.wasm,
+  worker: current.workerState,
+  sent: current.sent,
+  replies: current.replies,
+  cameraClock: current.cameraClock ?? null,
+  cameraMs: current.cameraMs ?? null,
+  inputNs: Number.isFinite(current.lastFrameTime) ? current.lastFrameTime : null,
+  imuNs: Number.isFinite(current.lastImuTime) ? current.lastImuTime : null,
+  poseNs: current.poseNs ?? null
+});
+
+function showDiagnostics(current) {
+  const d = diagnostics(current);
+  const format = value => value == null ? '—' : String(value);
+  el.diagnostics.textContent = [
+    'カメラ ' + d.camera + ' / ' + format(d.track) + (d.muted ? ' / ミュート中' : '') +
+      ' / readyState ' + d.videoReadyState + ' / ' + d.size.join('×'),
+    '映像 ' + d.videoFrames + 'フレーム / 通知 ' + d.callbacks + ' / 代替取得 ' + d.polledFrames +
+      ' / 同一画像 ' + d.duplicates + ' / Canvas ' + d.canvas,
+    'IMU 有効 ' + d.imuSamples + ' / 受信 ' + d.imuEvents,
+    'WASM ' + d.wasm + ' / ワーカー ' + d.worker + ' / 入力 ' + d.sent + ' / 応答 ' + d.replies,
+    '映像時刻 ' + format(d.cameraMs?.toFixed(1)) + ' ms (' + format(d.cameraClock) +
+      ') / 入力 ' + format(d.inputNs) + ' ns',
+    'IMU ' + format(d.imuNs) + ' ns / 姿勢 ' + format(d.poseNs) + ' ns'
+  ].join('\n');
+  return d;
+}
+
+function stopTracking(current, note) {
+  current.worker?.terminate();
+  current.worker = null;
+  current.workerState = note;
+  current.waiting = false;
+  current.pose = null;
+  current.placed = false;
+  el.place.disabled = el.checkpoint.disabled = true;
+  renderPose(current, null);
+  status(note);
+  log('tracking-stopped', { diagnostics: showDiagnostics(current) });
+}
+
+function stop(note = '停止しました。') {
+  const current = session;
+  session = null;
+  if (current) {
+    clearInterval(current.diagnosticTimer);
+    current.worker?.terminate();
+    current.stream?.getTracks().forEach(track => track.stop());
+    if (current.videoCallback) el.camera.cancelVideoFrameCallback(current.videoCallback);
+    cancelAnimationFrame(current.raf);
+    window.removeEventListener('devicemotion', current.motion);
+    log('stop', { note, diagnostics: showDiagnostics(current) });
+  }
+  el.camera.srcObject = null;
+  el.image.hidden = el.overlay.hidden = true;
+  renderer?.clear();
+  el.start.disabled = el.focal.disabled = false;
+  el.place.disabled = el.checkpoint.disabled = el.stop.disabled = true;
+  status(note);
+}
+
+function applyPose(pose) {
+  const [w, x, y, z, tx, ty, tz] = pose.camera;
+  cameraWorldPosition.set(tx, ty, tz);
+  camera.quaternion.set(x, y, z, w).normalize().multiply(halfTurn);
+}
+
+function renderPose(current, pose) {
+  const visible = Boolean(current.placed && pose && renderer);
+  el.image.hidden = el.overlay.hidden = !visible;
+  if (!visible) return null;
+  renderer.clear();
+  applyPose(pose);
+  camera.position.copy(cameraWorldPosition).sub(anchor);
+  camera.updateMatrixWorld();
+  renderer.render(scene, camera);
+  if (screenCenter.copy(origin).applyMatrix4(camera.matrixWorldInverse).z >= 0) return null;
+  return screenCenter.copy(origin).project(camera).toArray().slice(0, 2);
+}
+
+function acceptPose(current, result) {
+  if (!current.waiting || result.t !== current.lastFrameTime) return;
+  current.waiting = false;
+  current.replies++;
+  current.poseNs = result.t;
+  current.workerState = result.status;
+  image.drawImage(capture, 0, 0);
+  const restart = (current.resets !== undefined && current.resets !== result.resets) ||
+    result.status.startsWith('reset');
+  if (restart && current.placed) {
+    log('anchor-invalidated', { resets: result.resets, status: result.status });
+    current.placed = false;
+  }
+  current.resets = result.resets;
+  const tracked = result.status === 'track' && result.connected > 0 && result.camera.length === 7 &&
+    result.camera.every(Number.isFinite) && Math.abs(Math.hypot(...result.camera.slice(0, 4)) - 1) < .05;
+  current.pose = tracked ? result : null;
+  current.poseAt = performance.now();
+  el.place.disabled = !tracked;
+  el.checkpoint.disabled = !current.placed || !tracked;
+  const center = renderPose(current, current.pose);
+  if (tracked) {
+    status(current.placed ? '追跡中。固定物と立方体の位置を比べてください。' :
+      '追跡中。距離を選び、立方体を配置してください。');
+  } else if (restart || result.status === 'coast') {
+    status('映像による追跡を喪失しました。周囲の模様をゆっくり映してください。');
+  } else {
+    status('初期化中。最初に端末を静止し、その後ゆっくり横へ動かしてください。');
+  }
+  log('frame', {
+    tNs: result.t, state: result.status, camera: result.camera, resets: result.resets,
+    processingMs: result.ms, captureToResultMs: current.poseAt - current.frameSentAt,
+    connected: result.connected, centerNdc: center,
+    relativeCamera: current.placed && tracked ? camera.position.toArray() : null
+  });
+}
+
+function postImu(current, samples) {
+  const payload = new Float64Array(samples);
+  current.worker.postMessage({ type: 'imu', samples: payload.buffer }, [payload.buffer]);
+}
+
+function onMotion(current, event) {
+  current.imuEvents++;
+  if (!current.worker) return;
+  const { accelerationIncludingGravity: a, rotationRate: g } = event;
+  if (!a || !g || ![a.x, a.y, a.z, g.alpha, g.beta, g.gamma].every(Number.isFinite)) return;
+  const now = performance.now();
+  const t = Math.round((Math.abs(event.timeStamp - now) < 1000 ? event.timeStamp : now) * 1e6);
+  if (t <= current.lastImuTime) return;
+  current.lastImuTime = t;
+  current.imuSamples++;
+  // Portrait iOS WebKit axis convention used by the upstream iPhone demo.
+  const radians = Math.PI / 180;
+  const sample = [t, g.alpha * radians, g.beta * radians, g.gamma * radians, a.x, a.y, a.z];
+  if (current.started) {
+    for (let axis = 4; axis < 7; axis++) sample[axis] *= current.accelSign;
+    postImu(current, sample);
+  }
+  else {
+    current.imu.push(...sample);
+    if (current.imu.length > 7 * 90) current.imu.splice(0, 7);
+    beginIfReady(current);
+  }
+}
+
+function beginIfReady(current) {
+  if (current.started || !current.worker || !current.ready || !current.imuPermission || !current.videoWidth ||
+      current.imu.length < 7 * 15 || (current.luminance?.max ?? 0) <= 8) return;
+  let vertical = 0;
+  for (let i = 5; i < current.imu.length; i += 7) vertical += current.imu[i];
+  if (Math.abs(vertical) / (current.imu.length / 7) < 4) {
+    status('初期化のため、スマートフォンを立てて静止させてください。');
+    return;
+  }
+  current.accelSign = Math.sign(vertical);
+  for (let i = 4; i < current.imu.length; i += 7) {
+    for (let axis = 0; axis < 3; axis++) current.imu[i + axis] *= current.accelSign;
+  }
+  const { width, height } = capture;
+  // Pinhole approximation from the visloc-rs iPhone browser demo.
+  const focal = current.focal35 / 43.27 * 1.25 * Math.max(width, height);
+  const rig = {
+    width, height, fx: focal, fy: focal, cx: (width - 1) / 2, cy: (height - 1) / 2,
+    distortion: [0, 0, 0, 0], imuFromCamera: [0, 1, 0, 0, .02, .06, -.005],
+    imuRateHz: Math.round(1000 * (current.imu.length / 7 - 1) /
+      ((current.imu.at(-7) - current.imu[0]) / 1e6)),
+    accelNoise: .0144, gyroNoise: .0072, accelBiasWalk: 2.1e-5, gyroBiasWalk: 5.1e-6,
+    frameRateHz: 30
+  };
+  try {
+    renderer ??= new THREE.WebGLRenderer({ canvas: el.overlay, alpha: true, antialias: true });
+    renderer.setSize(width, height, false);
+  } catch {
+    stopTracking(current, 'WebGL描画を開始できません。カメラ映像は表示できます。');
+    return;
+  }
+  camera.fov = 2 * Math.atan(height / (2 * focal)) * 180 / Math.PI;
+  camera.aspect = width / height;
+  camera.updateProjectionMatrix();
+  current.started = true;
+  current.workerState = '推定器の開始を要求';
+  current.worker.postMessage({ type: 'start', rig });
+  postImu(current, current.imu);
+  current.imu = [];
+  log('session', { rig, projection: camera.projectionMatrix.toArray(), timestampOffsetMs: -25, accelSign: current.accelSign });
+}
+
+function schedule(current) {
+  const video = el.camera;
+  function onVideoFrame(now, metadata) {
+    if (session !== current) return;
+    current.videoCallback = video.requestVideoFrameCallback(onVideoFrame);
+    current.callbacks++;
+    current.lastCallbackAt = now;
+    frame(current, now, metadata);
+  }
+  function poll(now) {
+    if (session !== current) return;
+    current.raf = requestAnimationFrame(poll);
+    if (!isPortrait()) {
+      stop('端末を縦向きに戻し、試験を再開してください。');
+      return;
+    }
+    if (now - (current.lastCallbackAt ?? current.streamAt) >= 250 &&
+        now - (current.lastPollAt ?? -Infinity) >= 33) {
+      current.lastPollAt = now;
+      frame(current, now);
+    }
+  }
+  if (video.requestVideoFrameCallback) {
+    current.videoCallback = video.requestVideoFrameCallback(onVideoFrame);
+  }
+  current.raf = requestAnimationFrame(poll);
+}
+
+function frame(current, now, metadata) {
+  const video = el.camera;
+  const mediaTime = metadata?.mediaTime ?? video.currentTime;
+  if (video.readyState < 2 || !video.videoWidth) return;
+  const presented = metadata?.presentedFrames;
+  if (metadata && (Number.isFinite(presented) ? presented === current.presentedFrames :
+      mediaTime === current.callbackMediaTime)) return;
+  if (Number.isFinite(presented)) current.presentedFrames = presented;
+  if (video.videoWidth !== current.videoWidth || video.videoHeight !== current.videoHeight) {
+    if (current.started) {
+      stopTracking(current, '映像解像度が変わりました。停止後に再開してください。');
+      current.started = false;
+    }
+    current.videoWidth = video.videoWidth;
+    current.videoHeight = video.videoHeight;
+    const ratio = 360 / Math.min(video.videoWidth, video.videoHeight);
+    capture.width = el.image.width = Math.round(video.videoWidth * ratio);
+    capture.height = el.image.height = Math.round(video.videoHeight * ratio);
+    el.view.style.aspectRatio = video.videoWidth + ' / ' + video.videoHeight;
+    el.view.style.maxWidth = 'min(100%, ' + (60 * video.videoWidth / video.videoHeight) + 'svh)';
+  }
+  if (metadata) {
+    current.callbackMediaTime = mediaTime;
+    current.videoFrames++;
+    current.cameraStalled = false;
+    current.lastVideoAt = now;
+    current.cameraState = '映像更新中';
+  }
+  const [cameraClock, timestamp] = [
+    ['captureTime', metadata?.captureTime], ['presentationTime', metadata?.presentationTime], [metadata ? 'callback' : 'poll', now]
+  ].find(([, value]) => Number.isFinite(value) && Math.abs(value - now) < 1000 && value >= (current.cameraMs ?? -Infinity)) ??
+    [metadata ? 'callback' : 'poll', now];
+
+  if (current.waiting) return;
+  const t = Math.round((timestamp - 25) * 1e6);
+  if (metadata && !current.started && now - current.lastProbeAt < 350 && !current.ready) return;
+  current.lastProbeAt = now;
+  let rgba;
+  try {
+    pixels.clearRect(0, 0, capture.width, capture.height);
+    pixels.drawImage(video, 0, 0, capture.width, capture.height);
+    rgba = pixels.getImageData(0, 0, capture.width, capture.height).data;
+  } catch {
+    current.canvasState = '転写または画素取得に失敗';
+    current.luminance = null;
+    current.pose = null;
+    renderPose(current, null);
+    el.place.disabled = el.checkpoint.disabled = true;
+    return;
+  }
+  const gray = new Uint8Array(rgba.length / 4);
+  let max = 0, alpha = 0;
+  for (let i = 0, j = 0; i < gray.length; i++, j += 4) {
+    gray[i] = (77 * rgba[j] + 150 * rgba[j + 1] + 29 * rgba[j + 2]) >> 8;
+    max = Math.max(max, gray[i]);
+    alpha = Math.max(alpha, rgba[j + 3]);
+  }
+  if (!metadata && current.lastGray?.length === gray.length &&
+      gray.every((value, i) => value === current.lastGray[i])) {
+    current.duplicates++;
+    return;
+  }
+  current.lastGray = gray;
+  current.cameraClock = cameraClock;
+  current.cameraMs = timestamp;
+  if (!metadata) {
+    current.polledFrames++;
+    current.videoFrames++;
+    current.cameraStalled = false;
+    current.lastVideoAt = now;
+    current.cameraState = '映像更新中（代替取得）';
+  }
+  current.luminance = { max, alpha };
+  current.canvasState = alpha === 0 ? '未転写（透明）' : '最大輝度 ' + max + '/255';
+  if (alpha === 0 || max <= 8) {
+    current.canvasState += ' / 黒画像の疑い';
+    current.pose = null;
+    renderPose(current, null);
+    el.place.disabled = el.checkpoint.disabled = true;
+    status('VIO入力が暗すぎます。直接映像とCanvas診断を比べてください。');
+    return;
+  }
+  beginIfReady(current);
+  if (!current.started || !current.worker || t <= current.lastFrameTime) return;
+  current.lastFrameTime = t;
+  current.sent++;
+  current.workerState = 'フレーム応答待ち';
+  current.waiting = true;
+  current.frameSentAt = performance.now();
+  const input = gray.slice().buffer;
+  current.worker.postMessage({ type: 'frame', t, gray: input }, [input]);
+}
+
+el.start.addEventListener('click', async () => {
+  if (!isPortrait() || !navigator.mediaDevices?.getUserMedia) {
+    status('縦向きのiPhone Safariで、HTTPSから開いてください。');
+    return;
+  }
+  if (!el.focal.checkValidity() || !el.focal.value) {
+    status('焦点距離は18〜45 mmで設定してください。');
+    return;
+  }
+  records = new Array(limit);
+  count = 0;
+  el.start.disabled = el.focal.disabled = true;
+  el.stop.disabled = false;
+  status('カメラの許可を確認中です。');
+  const current = session = {
+    imu: [], lastImuTime: -Infinity, lastFrameTime: -Infinity, lastProbeAt: -Infinity,
+    focal35: Number(el.focal.value), cameraState: '許可待ち', videoFrames: 0,
+    callbacks: 0, polledFrames: 0, duplicates: 0, canvasState: '未転写', imuEvents: 0, imuSamples: 0, wasm: '読み込み前',
+    workerState: '起動前', sent: 0, replies: 0
+  };
+  const startedAt = performance.now();
+  const motion = window.DeviceMotionEvent;
+  // Request sensor permission during the click, but start the camera independently.
+  let motionRequest = Promise.resolve('unavailable');
+  try {
+    if (motion?.requestPermission) motionRequest = motion.requestPermission();
+    else if (motion) motionRequest = Promise.resolve('granted');
+  } catch (error) {
+    motionRequest = Promise.reject(error);
+  }
+  current.motion = event => onMotion(current, event);
+  current.diagnosticTimer = setInterval(() => {
+    const now = performance.now();
+    if (current.stream && now - (current.lastVideoAt ?? current.streamAt) > 1800) {
+      if (!current.cameraStalled) {
+        current.cameraStalled = true;
+        status('映像の更新を確認できません。停止して再開し、続く場合はSafariで直接開いてください。');
+      }
+      current.cameraState = current.videoFrames ? '映像の更新停止' : '初回映像フレーム待ち';
+      current.pose = null;
+      renderPose(current, null);
+      el.place.disabled = el.checkpoint.disabled = true;
+    }
+    if (current.waiting && now - current.frameSentAt > 1600) {
+      stopTracking(current, 'VIO応答停止。映像・IMUの時刻と受信状況を確認してください。');
+    } else if (current.wasm === '読み込み中' && now - startedAt > 18000) {
+      current.wasm = 'タイムアウト';
+      stopTracking(current, 'WASMの初期化がタイムアウトしました。');
+    } else if (current.worker && !current.started && current.videoFrames && now - startedAt > 8000 &&
+      current.imuSamples < 15) {
+      status('IMUの入力待ちです。モーションの許可と受信回数を確認してください。');
+    }
+    showDiagnostics(current);
+  }, 350);
+  log('start', { diagnostics: showDiagnostics(current) });
+  motionRequest.then(answer => {
+    if (session !== current) return;
+    if (answer !== 'granted') throw new Error('モーションセンサーの許可が必要です。');
+    current.imuPermission = true;
+    window.addEventListener('devicemotion', current.motion);
+    current.worker = new Worker(new URL('./vio-worker.mjs', import.meta.url), { type: 'module' });
+    current.wasm = '読み込み中';
+    current.workerState = '起動中';
+    current.worker.onerror = () => {
+      if (session !== current) return;
+      if (!current.ready) current.wasm = '失敗';
+      stopTracking(current, 'VIOワーカーを起動できませんでした。');
+    };
+    current.worker.onmessage = ({ data }) => {
+      if (session !== current || !current.worker) return;
+      if (data.type === 'error') {
+        if (!current.ready) current.wasm = '失敗';
+        stopTracking(current, 'VIOエラー。' + data.message);
+      } else if (data.type === 'ready') {
+        current.wasm = '初期化済み';
+        current.workerState = '推定器の入力待ち';
+        current.ready = true;
+        beginIfReady(current);
+      } else if (data.type === 'pose') acceptPose(current, data);
+    };
+    current.worker.postMessage({ type: 'load' });
+  }).catch(error => {
+    if (session === current) stopTracking(current, String(error.message ?? error));
+  });
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: false, video: { facingMode: { ideal: 'environment' },
+        width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, max: 30 } }
+    });
+    if (session !== current) {
+      stream.getTracks().forEach(track => track.stop());
+      return;
+    }
+    current.stream = stream;
+    current.streamAt = performance.now();
+    current.cameraState = '取得済み・再生待ち';
+    el.camera.srcObject = stream;
+    schedule(current);
+    await el.camera.play();
+    if (session === current && current.worker && !current.videoFrames) {
+      status('再生開始。映像フレームとVIOの入力を待っています。');
+    }
+  } catch (error) {
+    if (session === current) {
+      current.cameraState = '取得・再生失敗';
+      stop('カメラエラー。' + String(error.message ?? error));
+    }
+  }
+});
+
+el.stop.addEventListener('click', () => stop());
+window.addEventListener('pagehide', () => { if (session) stop(); });
+el.place.addEventListener('click', () => {
+  const current = session;
+  if (!current?.pose || performance.now() - current.poseAt > 350) return;
+  applyPose(current.pose);
+  forward.set(0, 0, -1).applyQuaternion(camera.quaternion);
+  const distance = Number(el.distance.value);
+  anchor.copy(cameraWorldPosition).addScaledVector(forward, distance);
+  current.placed = true;
+  el.checkpoint.disabled = false;
+  log('placement', { distance, tNs: current.pose.t, anchorWorld: anchor.toArray(), pose: current.pose.camera });
+  renderPose(current, current.pose);
+});
+el.checkpoint.addEventListener('click', () => {
+  if (!session?.pose || performance.now() - session.poseAt > 350) return;
+  log('checkpoint', { tNs: session.pose.t, relativeCamera: camera.position.toArray() });
+});
+el.save.addEventListener('click', () => {
+  const sorted = Array.from({ length: Math.min(limit, count) }, (_, i) => records[(Math.max(0, count - limit) + i) % limit]);
+  const url = URL.createObjectURL(new Blob([JSON.stringify({ version: '0.10.11', diagnostics: session ? diagnostics(session) : null, frames: sorted })],
+    { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'wallpipe-vio-' + Date.now() + '.json';
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+});
