@@ -11,7 +11,7 @@ export function createPipes(scene, camera, canvas, redraw) {
   const light = new THREE.DirectionalLight(0xffffff, 1.5);
   light.position.set(1, -2, 3);
   scene.add(light);
-  const type = document.getElementById('system');
+  const typeButtons = [...document.querySelectorAll('[data-mode]')];
   const select = document.getElementById('valve');
   const opening = document.getElementById('opening');
   const toggle = document.getElementById('toggle');
@@ -23,7 +23,7 @@ export function createPipes(scene, camera, canvas, redraw) {
   const front = new THREE.Vector3();
   const basis = new THREE.Matrix4();
   const side = new THREE.Vector3();
-  let assembly, revision = 0, displayed = false, pointerStart;
+  let assembly, revision = 0, displayed = false, pointerStart, mode = 'water';
   const point = (n, z = .06) => new THREE.Vector3(n.x * .00265, -n.y * .00265, z);
 
   function updateControls() {
@@ -54,15 +54,15 @@ export function createPipes(scene, camera, canvas, redraw) {
 
   function load() {
     const version = ++revision;
-    const mode = type.value;
+    const selectedMode = mode;
     assetStatus.textContent = '配管とバルブの3Dモデルを読み込み中…';
-    const network = Engine.makeNetwork({mode, surface: 'wall', seed: 12345});
+    const network = Engine.makeNetwork({mode: selectedMode, surface: 'wall', seed: 12345});
     const layout = Layout.plan(network);
     const openings = network.valves.map(() => 1);
     const root = new THREE.Group();
     let pipeMaterials = [], valves = [];
     Promise.allSettled([
-      createPipeAssembly(network, {mode, layout}),
+      createPipeAssembly(network, {mode: selectedMode, layout}),
       ...openings.map((_, i) => loadValveModel(Mount.mounting(network, i).type))
     ]).then(results => {
       const [pipes, ...parts] = results;
@@ -85,8 +85,8 @@ export function createPipes(scene, camera, canvas, redraw) {
         mount.add(valve.root);
         root.add(mount);
       });
-      const flow = Flow.create({THREE, network, parent: root, point, mode,
-        baseColor: {water:0x48bfff, air:0x78cddd, plant:0xe6b677}[mode],
+      const flow = Flow.create({THREE, network, parent: root, point, mode: selectedMode,
+        baseColor: {water:0x48bfff, air:0x78cddd, plant:0xe6b677}[selectedMode],
         baseline: Engine.solveFlow(network, openings).terminalFlows, layout});
       if (assembly) dispose(assembly.root, assembly.pipeMaterials, assembly.valves, assembly.flow);
       assembly = {root, pipeMaterials, valves, flow, network, openings};
@@ -108,7 +108,12 @@ export function createPipes(scene, camera, canvas, redraw) {
     updateControls();
     redraw();
   }
-  type.addEventListener('change', load);
+  typeButtons.forEach(button => button.addEventListener('click', () => {
+    if (mode === button.dataset.mode) return;
+    mode = button.dataset.mode;
+    typeButtons.forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+    load();
+  }));
   document.getElementById('reloadAssets').addEventListener('click', load);
   select.addEventListener('change', updateControls);
   opening.addEventListener('input', () => setOpening(Number(opening.value) / 100));
