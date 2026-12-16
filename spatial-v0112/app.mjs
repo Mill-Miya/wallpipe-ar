@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import './shell.mjs';
+import './shell.mjs?rev=recovery2';
 const valveMode = document.body.dataset.model === 'valve';
 const modelName = valveMode ? 'バルブ' : '配管';
 const desktop = !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) &&
@@ -9,7 +9,7 @@ const createModel = valveMode
   : (await import('./pipes.mjs')).createPipes;
 
 const el = Object.fromEntries(['view','image','overlay','camera','status','start','stop','place',
-  'distance','focal','checkpoint','save','diagnostics','app','stage','statusText','info','reset','collapse'].map(id => [id, document.getElementById(id)]));
+  'distance','focal','timeOffset','checkpoint','save','diagnostics','app','stage','statusText','info','reset','collapse'].map(id => [id, document.getElementById(id)]));
 const capture = document.createElement('canvas');
 const image = el.image.getContext('2d');
 const pixels = capture.getContext('2d', { willReadFrequently: true });
@@ -133,6 +133,7 @@ const diagnostics = current => ({
   poseNs: current.poseNs ?? null,
   lens: current.lens ?? null,
   focal35: current.focal35,
+  timeOffsetMs: current.timeOffsetMs,
   orbit: current.orbit ?? null
 });
 
@@ -149,7 +150,7 @@ function showDiagnostics(current) {
     '映像時刻 ' + format(d.cameraMs?.toFixed(1)) + ' ms (' + format(d.cameraClock) +
       ') / 入力 ' + format(d.inputNs) + ' ns',
     'IMU ' + format(d.imuNs) + ' ns / 姿勢 ' + format(d.poseNs) + ' ns',
-    'レンズ ' + format(d.lens) + ' / 焦点距離 ' + d.focal35 + ' mm',
+    'レンズ ' + format(d.lens) + ' / 焦点距離 ' + d.focal35 + ' mm / 時刻補正 ' + d.timeOffsetMs + ' ms',
     d.orbit ? '回り込み ' + d.orbit.angleDeg.toFixed(1) + '° / 推定移動 ' + d.orbit.displacementM.toFixed(2) + ' m / 推定距離 ' + d.orbit.radiusM.toFixed(2) + ' m' : '回り込み —'
   ].join('\n');
   return d;
@@ -186,7 +187,7 @@ function stop(note = '停止しました。') {
   el.image.hidden = el.overlay.hidden = true;
   renderer?.clear();
   model.display?.(false);
-  el.start.disabled = el.focal.disabled = false;
+  el.start.disabled = el.focal.disabled = el.timeOffset.disabled = false;
   el.place.disabled = el.checkpoint.disabled = el.stop.disabled = true;
   status(note);
   updateShell();
@@ -335,7 +336,7 @@ function beginIfReady(current) {
   current.worker.postMessage({ type: 'start', rig });
   postImu(current, current.imu);
   current.imu = [];
-  log('session', { rig, projection: camera.projectionMatrix.toArray(), timestampOffsetMs: -25, accelSign: current.accelSign });
+  log('session', { rig, projection: camera.projectionMatrix.toArray(), timestampOffsetMs: current.timeOffsetMs, accelSign: current.accelSign });
 }
 
 function schedule(current) {
@@ -400,7 +401,7 @@ function frame(current, now, metadata) {
     [metadata ? 'callback' : 'poll', now];
 
   if (current.waiting) return;
-  const t = Math.round((timestamp - 25) * 1e6);
+  const t = Math.round((timestamp + current.timeOffsetMs) * 1e6);
   if (metadata && !current.started && now - current.lastProbeAt < 350 && !current.ready) return;
   current.lastProbeAt = now;
   let rgba;
@@ -470,12 +471,12 @@ el.start.addEventListener('click', async () => {
   }
   records = new Array(limit);
   count = 0;
-  el.start.disabled = el.focal.disabled = true;
+  el.start.disabled = el.focal.disabled = el.timeOffset.disabled = true;
   el.stop.disabled = false;
   status('カメラの許可を確認中です。');
   const current = session = {
     imu: [], lastImuTime: -Infinity, lastFrameTime: -Infinity, lastProbeAt: -Infinity, motionPeriod: 16.67,
-    focal35: Number(el.focal.value), cameraState: '許可待ち', videoFrames: 0,
+    focal35: Number(el.focal.value), timeOffsetMs: Number(el.timeOffset.value), cameraState: '許可待ち', videoFrames: 0,
     callbacks: 0, polledFrames: 0, duplicates: 0, canvasState: '未転写', imuEvents: 0, imuSamples: 0, wasm: '読み込み前',
     workerState: '起動前', sent: 0, replies: 0
   };
@@ -520,7 +521,7 @@ el.start.addEventListener('click', async () => {
     if (answer !== 'granted') throw new Error('モーションセンサーの許可が必要です。');
     current.imuPermission = true;
     window.addEventListener('devicemotion', current.motion);
-    current.worker = new Worker(new URL('./vio-worker.mjs', import.meta.url), { type: 'module' });
+    current.worker = new Worker(new URL('./vio-worker.mjs?rev=recovery2', import.meta.url), { type: 'module' });
     current.wasm = '読み込み中';
     current.workerState = '起動中';
     current.worker.onerror = () => {
@@ -603,7 +604,7 @@ el.checkpoint.addEventListener('click', () => {
 });
 el.save.addEventListener('click', () => {
   const sorted = Array.from({ length: Math.min(limit, count) }, (_, i) => records[(Math.max(0, count - limit) + i) % limit]);
-  const url = URL.createObjectURL(new Blob([JSON.stringify({ version: '0.10.12-orbit1', diagnostics: session ? diagnostics(session) : null, frames: sorted })],
+  const url = URL.createObjectURL(new Blob([JSON.stringify({ version: '0.10.12-recovery2', diagnostics: session ? diagnostics(session) : null, frames: sorted })],
     { type: 'application/json' }));
   const link = document.createElement('a');
   link.href = url;

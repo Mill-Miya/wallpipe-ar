@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>WallPipe AR v0.10.12 — 配管AR</title>
-<link rel="stylesheet" href="../css/ar.css?rev=quality1">
+<link rel="stylesheet" href="../css/ar.css?rev=stable2">
 <link rel="stylesheet" href="./style.css?rev=shell1">
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.1/examples/jsm/"}}</script>
 </head>
@@ -29,7 +29,7 @@
 
   <main class="workspace" aria-label="AR操作" tabindex="-1">
     <div class="camera-hud"></div>
-    <div class="console">
+    <div class="console" id="operationConsole">
       <div class="dock">
         <div class="status" data-status="ready" role="status" id="status"><span class="dot" aria-hidden="true"></span><span id="statusText">カメラはオフです</span></div>
         <p id="info" role="status">カメラを許可して、仮想の配管を空間に配置します。</p>
@@ -37,6 +37,7 @@
           <button id="start" class="btn primary" type="button">ARカメラを開始</button>
           <button id="place" class="btn primary" type="button" hidden disabled>この向きに配管を配置</button>
           <button id="reset" class="btn" type="button" hidden>配置を解除</button>
+          <button id="hideConsole" class="btn hide-console" type="button" aria-controls="operationConsole" hidden>隠す</button>
           <button id="collapse" class="btn disclosure" type="button" aria-expanded="false" aria-controls="panel">設定と使い方</button>
         </div>
         <details>
@@ -89,17 +90,19 @@
         <details>
           <summary>使い方と動作環境</summary>
           <div class="detail-body"><label class="select-row">焦点距離（35 mm換算） <input id="focal" type="number" min="18" max="45" value="24" step="1"> mm</label>
+<label class="select-row">映像・IMU時刻補正 <select id="timeOffset"><option value="0" selected>0 ms（比較試験用の初期値）</option><option value="-25">−25 ms（従来）</option><option value="25">＋25 ms</option></select></label>
 <p>開始後は一度静止し、次に模様のある方向を映しながら横へゆっくり動かしてください。「この向きに配管を配置」が有効になったら、机や壁と比べて位置を観察できます。</p>
 <p>各距離で静止、50 cmの横移動、上方・側面・背面、方向転換からの復帰を比較します。測定点を押すとログに目印が付きます。</p>
 <p><a href="https://github.com/Mill-Miya/wallpipe-ar/blob/main/spatial-v0112/README.md">実験の仕様と検証手順</a></p></div>
         </details>
       </section>
     </div>
+    <button id="showConsole" class="btn show-console" type="button" aria-controls="operationConsole" hidden>操作表示を戻す</button>
   </main>
 </div>
 <script src="../js/piping-engine.js"></script>
 <script src="../js/valve-placement.js"></script>
 <script src="../js/flow-visuals.js"></script>
-<script type="module" src="./app.mjs?rev=orbit1"></script>
+<script type="module" src="./app.mjs?rev=recovery2"></script>
 </body>
 </html>

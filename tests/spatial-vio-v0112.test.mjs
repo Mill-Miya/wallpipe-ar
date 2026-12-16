@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 
 const url = process.env.WALLPIPE_TEST_URL || 'http://127.0.0.1:8765/spatial-v0112/index.html';
-const wasmUrl = 'https://rsasaki0109.github.io/visloc-rs/slam/pkg/visloc_wasm_bg.wasm';
+const wasmUrl = new URL('./vendor/visloc_wasm_bg.wasm', url).href;
 const browser = await chromium.launch({ headless: true });
 try {
   const entry = await browser.newPage();
