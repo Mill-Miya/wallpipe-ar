@@ -7,6 +7,31 @@ function setPanelOpen(open) {
   disclosure.setAttribute('aria-expanded', String(open));
 }
 
+
+const consoleBox = document.getElementById('operationConsole');
+const hideConsole = document.getElementById('hideConsole');
+const showConsole = document.getElementById('showConsole');
+function setObservation(on) {
+  app.dataset.observe = String(on);
+  consoleBox.hidden = on;
+  showConsole.hidden = !on;
+  if (on) setPanelOpen(false);
+}
+function syncObservation() {
+  const placed = app.dataset.phase === 'placed';
+  hideConsole.hidden = !placed;
+  if (!placed && app.dataset.observe === 'true') setObservation(false);
+}
+hideConsole.addEventListener('click', () => {
+  if (app.dataset.phase !== 'placed') return;
+  setObservation(true); showConsole.focus({preventScroll:true});
+});
+showConsole.addEventListener('click', () => {
+  setObservation(false); hideConsole.focus({preventScroll:true});
+});
+new MutationObserver(syncObservation).observe(app,{attributes:true,attributeFilter:['data-phase']});
+syncObservation();
+
 disclosure.addEventListener('click', () => setPanelOpen(panel.hidden));
 app.addEventListener('keydown', event => {
   if (event.key === 'Escape' && !panel.hidden) {
@@ -47,7 +72,7 @@ async function loadAR() {
       import('./valve-assets.js?rev=quality1'),
       import('./pipe-assets.js?rev=quality1')
     ]);
-    await import('./ar-hand.js?rev=quality1');
+    await import('./ar-hand.js?rev=stable2');
   } catch (error) {
     app.dataset.phase = 'error';
     document.getElementById('status').dataset.status = 'error';

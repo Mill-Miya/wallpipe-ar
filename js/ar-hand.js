@@ -6,7 +6,7 @@ const THREE=window.THREE, Engine=window.WallPipeEngine, Gestures=window.WallPipe
 const HandMap=window.WallPipeHandScreenMap, TrackingGate=window.WallPipeTrackingGate, ValveAssets=window.WallPipeValveAssets,PipeAssets=window.WallPipePipeAssets,HandDepthMask=window.WallPipeHandDepthMask, HandLoader=window.WallPipeHandModelLoader,ValveMount=window.WallPipeValvePlacement,FlowVisuals=window.WallPipeFlowVisuals;
 if(!THREE||!Engine||!Gestures||!HandMap||!TrackingGate||!ValveAssets||!PipeAssets||!HandDepthMask||!HandLoader||!ValveMount||!FlowVisuals)throw new Error('Missing WallPipe dependencies or mesh loaders');
 const $=id=>document.getElementById(id);
-const ui={app:$('app'),stage:$('stage'),canvas:$('arCanvas'),reset:$('reset'),collapse:$('collapse'),valveControls:$('valveControls'),preview:$('preview'),status:$('status'),statusText:$('statusText'),info:$('info'),hand:$('handState'),pointer:$('pointer'),opening:$('opening'),openingOut:$('openingOut'),select:$('valveSelect'),toggle:$('toggle'),summary:$('flowSummary'),quick:$('quickAction'),alignment:$('handTransform'),handRetry:$('handRetry'),rescan:$('rescan'),trackingDetails:$('trackingDetails'),handHud:$('handHud'),scale:$('placeScale'),scaleOut:$('placeScaleOut'),distance:$('placeDistance'),distanceOut:$('placeDistanceOut'),height:$('placeHeight'),heightOut:$('placeHeightOut'),reticle:$('targetReticle'),occlusion:$('handOcclusion'),occlusionToggle:$('handOcclusionToggle'),presetExplore:$('presetExplore'),presetOverview:$('presetOverview'),handFailureDetails:$('handFailureDetails')};
+const ui={handEnabled:$('handEnabled'),app:$('app'),stage:$('stage'),canvas:$('arCanvas'),reset:$('reset'),collapse:$('collapse'),valveControls:$('valveControls'),preview:$('preview'),status:$('status'),statusText:$('statusText'),info:$('info'),hand:$('handState'),pointer:$('pointer'),opening:$('opening'),openingOut:$('openingOut'),select:$('valveSelect'),toggle:$('toggle'),summary:$('flowSummary'),quick:$('quickAction'),alignment:$('handTransform'),handRetry:$('handRetry'),rescan:$('rescan'),trackingDetails:$('trackingDetails'),handHud:$('handHud'),scale:$('placeScale'),scaleOut:$('placeScaleOut'),distance:$('placeDistance'),distanceOut:$('placeDistanceOut'),height:$('placeHeight'),heightOut:$('placeHeightOut'),reticle:$('targetReticle'),occlusion:$('handOcclusion'),occlusionToggle:$('handOcclusionToggle'),presetExplore:$('presetExplore'),presetOverview:$('presetOverview'),handFailureDetails:$('handFailureDetails')};
 const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v));
 let started=false,scene=null,camera=null,anchor=null,video=null,ownedVideo=null,tracking=false,lastTracking='',lastReason='';
 let mode='water',network=null,openings=[1,1,1],selected=0,modelReady=false,landmarker=null,loadingHand=false;
@@ -61,7 +61,7 @@ function stopXRSession(){
  try{window.XR8?.stop?.();}catch(error){console.warn('AR camera stop failed',error);}
 }
 function info(message){if(message!==lastMessage){ui.info.textContent=message;lastMessage=message;}}
-function handStatus(kind,message){if(ui.handHud.dataset.state!==kind||ui.handHud.textContent!==message){ui.handHud.dataset.state=kind;ui.handHud.textContent=message;}}
+function handStatus(kind,message){if(!ui.handEnabled.checked){kind='idle';message='手認識：停止中（タップ操作）';}if(ui.handHud.dataset.state!==kind||ui.handHud.textContent!==message){ui.handHud.dataset.state=kind;ui.handHud.textContent=message;}}
 function clearHandOcclusion(){handDepthMask?.clear();lastMaskUpdate=0;}
 function disposeHandOcclusion(){
  clearHandOcclusion();
@@ -122,7 +122,7 @@ function stopHandSampling(){
 }
 function scheduleHandSampling(){
  stopHandSampling();
- if(!started||!video||!landmarker||!modelReady||(!tracking&&!forcedPlacement)||fatalError||document.hidden)return;
+ if(!ui.handEnabled.checked||!started||!video||!landmarker||!modelReady||(!tracking&&!forcedPlacement)||fatalError||document.hidden)return;
  const delay=Math.max(0,handSampleDelay-(performance.now()-lastInference));
  handTimer=setTimeout(()=>{
   handTimer=0;
@@ -335,12 +335,12 @@ function placeModel(force=false){
  forcedPlacement=force;clearTimeout(trackingTimeout);
  modelReady=true;ui.stage.classList.add('ar-placed');ui.reset.disabled=false;
  Gestures.reset(gesture);updateQuickAction();
- ui.hand.textContent=landmarker?'手認識が有効です。バルブの前でピンチしてください。':'手認識を準備しています…';
+ ui.hand.textContent=!ui.handEnabled.checked?'手認識は停止中です。タップ操作を使用できます。':landmarker?'手認識が有効です。バルブの前でピンチしてください。':'手認識を準備しています…';
  handStatus(landmarker?'ready':'idle',landmarker?'手認識：準備完了。バルブへ手を向けてください。':'手認識：モデルを読み込み中');
  if(video&&!landmarker&&!loadingHand)initializeHandTracking();
  if(video&&!handTimer)scheduleHandSampling();
  state('ready',forcedPlacement&&!tracking?'手動配置（空間追跡の安定待ち）':'配管を配置しました');
- info(forcedPlacement&&!tracking?'現在のカメラ位置を基準に配置しました。追跡が安定するまで位置がずれる場合があります。':'バルブをつまんで回すか、タップで開閉できます。');
+ info(forcedPlacement&&!tracking?'現在のカメラ位置を基準に配置しました。追跡が安定するまで位置がずれる場合があります。':'タップで開閉できます。手認識は設定から有効にできます。');
 }
 function projectMarkers(rect=ui.canvas.getBoundingClientRect()){
  if(!modelReady||!anchor||!camera)return [];
@@ -366,7 +366,7 @@ function handleGesture(result){
  if(result.kind==='hover'){ui.hand.textContent=`V-0${result.index+1} に手をかざし中：${Math.round(result.progress*100)}%`;handStatus('tracking',`V-0${result.index+1} にかざし中 ${Math.round(result.progress*100)}%`);}
 }
 async function initializeHandTracking(){
- if(loadingHand||landmarker||!video)return;
+ if(!ui.handEnabled.checked||loadingHand||landmarker||!video||!modelReady)return;
  const generation=handGeneration;
  loadingHand=true;handInitFailed=false;ui.handRetry.style.display='none';
  ui.handFailureDetails.hidden=true;ui.handFailureDetails.textContent='';
@@ -398,14 +398,14 @@ async function initializeHandTracking(){
   handStatus('error','手認識：'+kind+'に失敗。操作パネルの詳細を確認');
  }finally{
   loadingHand=false;
-  if(generation!==handGeneration&&video&&modelReady&&!landmarker&&!fatalError)initializeHandTracking();
+  if(ui.handEnabled.checked&&generation!==handGeneration&&video&&modelReady&&!landmarker&&!fatalError)initializeHandTracking();
  }
 }
 
 function sampleHand(){
  const now=performance.now();
  lastInference=now;
- if((!tracking&&!forcedPlacement)||!modelReady||fatalError||document.hidden){showHandPoint(null,'');clearHandOcclusion();return;}
+ if(!ui.handEnabled.checked||(!tracking&&!forcedPlacement)||!modelReady||fatalError||document.hidden){showHandPoint(null,'');clearHandOcclusion();return;}
  if(!video){clearHandOcclusion();handStatus('error','手認識：カメラ映像を取得できません');return;}
  if(!landmarker){clearHandOcclusion();return;}
  if(video.readyState<2||!video.videoWidth||!video.videoHeight){invalidateHandCoordinates();handStatus('idle','手認識：カメラ映像を準備中');return;}
@@ -417,10 +417,10 @@ function sampleHand(){
   const detections=landmarker.detectForVideo(video,now),landmarks=detections?.landmarks?.[0];
   const cost=performance.now()-measure;
   slowFrames=cost>110?Math.min(3,slowFrames+1):Math.max(0,slowFrames-1);
-  const delay=slowFrames>=3?550:clamp(Math.ceil(cost*5),125,550);
+  const delay=slowFrames>=3?800:clamp(Math.ceil(cost*6),200,800);
   if(handSampleDelay!==delay){
    handSampleDelay=delay;
-   if(slowFrames===3&&delay===550)ui.hand.textContent='手認識の処理負荷が高いため、認識頻度を下げています。';
+   if(slowFrames===3&&delay===800)ui.hand.textContent='手認識の処理負荷が高いため、認識頻度を下げています。';
   }
   if(!landmarks){Gestures.step(gesture,null,[],openings,now);showHandPoint(null,'');clearHandOcclusion();handStatus('ready','手認識：手が見つかりません。明るい場所で手を映してください。');return;}
   // The source video comes from XR8.onAttach. Coordinates are image-space only.
@@ -511,7 +511,7 @@ function pipePipelineModule(){return {
    ui.rescan.disabled=false;
    if(tracking){
     state('ready',modelReady?'配管を配置しました':'配管を配置できます');
-    info(modelReady?'バルブをつまんで回すか、タップで開閉できます。':'中央の＋を壁に向けて配置してください。');
+    info(modelReady?'タップで開閉できます。手認識は設定から有効にできます。':'中央の＋を壁に向けて配置してください。');
    }else if(forcedPlacement&&modelReady){
     state('loading','手動配置（空間追跡の安定待ち）');
     info('追跡が安定するまで位置がずれる場合があります。必要に応じて配置を解除してください。');
@@ -612,6 +612,24 @@ function rescan(){
 }
 ui.rescan.addEventListener('click',rescan);
 ui.occlusionToggle.addEventListener('change',()=>{if(!ui.occlusionToggle.checked)clearHandOcclusion();});
+ui.handEnabled.addEventListener('change',()=>{
+ if(!ui.handEnabled.checked){
+  handGeneration++;
+  stopHandSampling();
+  try{landmarker?.close?.();}catch{}
+  landmarker=null;handInitFailed=false;
+  ui.handRetry.style.display='none';ui.handFailureDetails.hidden=true;
+  Gestures.reset(gesture);clearHandOcclusion();showHandPoint(null,'');
+  ui.hand.textContent='手認識は停止中です。タップ操作を使用できます。';
+  handStatus('idle','手認識：停止中（タップ操作）');
+ }else if(modelReady&&video){
+  lastInference=0;handSampleDelay=230;slowFrames=0;
+  initializeHandTracking();
+ }else{
+  ui.hand.textContent='配管を配置すると手認識を準備します。';
+  handStatus('idle','手認識：配置待ち');
+ }
+});
 function invalidateHandCoordinates(){
  Gestures.step(gesture,null,[],openings,performance.now());
  clearHandOcclusion();showHandPoint(null,'');
@@ -630,7 +648,7 @@ document.addEventListener('visibilitychange',()=>{
   if(started)ui.hand.textContent='アプリは一時停止中です。';
  }else if(started){
   scheduleHandSampling();
-  ui.hand.textContent=handInitFailed?'手認識を再試行するか、タッチで操作してください。':
+  ui.hand.textContent=!ui.handEnabled.checked?'手認識は停止中です。タップ操作を使用できます。':handInitFailed?'手認識を再試行するか、タッチで操作してください。':
    landmarker?'手認識が有効です。':'配管を配置すると手認識を準備します。';
  }
 });

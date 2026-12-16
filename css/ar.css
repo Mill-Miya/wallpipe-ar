@@ -282,3 +282,7 @@ summary:hover { color: var(--accent); }
 }
 
 .panel { overscroll-behavior-x: none; }
+
+/* Observation mode: hide the console without resizing the AR canvas. */
+.show-console { position: absolute; right: var(--right); bottom: var(--bottom); pointer-events: auto; z-index: 3; box-shadow: 0 2px 12px #152e2926; }
+.app[data-observe="true"] .camera-hud { visibility: hidden; }

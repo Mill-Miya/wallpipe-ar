@@ -187,6 +187,18 @@ for (const [width,height] of [[1440,900],[820,1180],[768,1024],[390,844],[320,56
       assert.deepEqual(recovery,{resized:true,hidden:true,restored:true});
     }
     assert.equal(await page.locator('#valveControls').isVisible(),true);
+    if(width===390){
+      assert.equal(await page.locator('#handEnabled').isChecked(),false);
+      assert.equal(await page.locator('#handOcclusionToggle').isChecked(),false);
+      await page.locator('#hideConsole').click();
+      assert.equal(await page.locator('#operationConsole').isVisible(),false);
+      assert.equal(await page.locator('#arCanvas').isVisible(),true);
+      assert.equal(await page.locator('#showConsole').isVisible(),true);
+      assert.equal(await page.evaluate(()=>window.xrRuns),1);
+      await page.locator('#showConsole').click();
+      await settings.click();
+      assert.equal(await page.locator('#valveControls').isVisible(),true);
+    }
     await page.locator('#toggle').click();
     assert.equal(await page.locator('#opening').inputValue(),'0');
     await page.locator('[data-mode="air"]').click();
