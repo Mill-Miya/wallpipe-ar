@@ -62,3 +62,25 @@ assert.equal(gesture.step(steady,hand(true,0,{x:325,y:300}),v,p,500,{gripRadius:
 assert.equal(gesture.step(steady,hand(true,0),v,p,625).kind,'pinch-outside','A grip lost during tracking must not acquire another valve');
 assert.equal(gesture.step(steady,hand(false,0),v,p,750).kind,'release');
 assert.equal(gesture.step(steady,hand(true,0),v,p,875).kind,'grab');
+
+// Open-hand dwell follows the hand body, not the fingertip midpoint.
+const open=hand(false,0,{x:300,y:300});
+open[0]={x:240,y:300};
+for(const [i,y] of [[5,270],[9,290],[13,310],[17,330]])open[i]={x:300,y};
+open[4]={x:290,y:235};open[8]={x:370,y:270};open[6]={x:320,y:270};
+open[12]={x:380,y:290};open[10]={x:325,y:290};
+const center=gesture.handCenter(open);
+assert.deepEqual(center,{x:270,y:300});
+const tip={x:330,y:252.5};
+const handTargets=[center,tip];
+const handDwell=gesture.createState();
+let result=gesture.step(handDwell,open,handTargets,[0,0],0,{gripRadius:45});
+assert.equal(result.kind,'hover');assert.equal(result.index,0);assert.deepEqual(result.point,center);
+result=gesture.step(handDwell,open,handTargets,[0,0],1401,{gripRadius:45});
+assert.equal(result.kind,'dwell-toggle');assert.equal(result.index,0);
+const fingerOnly=gesture.step(gesture.createState(),open,[tip],[0],0,{gripRadius:45});
+assert.equal(fingerOnly.kind,'tracking');
+const pinched=open.map(p=>({...p}));pinched[4]={x:326,y:252};pinched[8]={x:334,y:253};
+result=gesture.step(gesture.createState(),pinched,handTargets,[0,0],0,{gripRadius:45});
+assert.equal(result.kind,'grab');assert.equal(result.index,1);
+console.log('PASS: hand-body dwell, fingertip exclusion, pinch targeting preserved');
