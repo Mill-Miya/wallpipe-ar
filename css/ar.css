@@ -285,4 +285,6 @@ summary:hover { color: var(--accent); }
 
 /* Observation mode: hide the console without resizing the AR canvas. */
 .show-console { position: absolute; right: var(--right); bottom: var(--bottom); pointer-events: auto; z-index: 3; box-shadow: 0 2px 12px #152e2926; }
-.app[data-observe="true"] .camera-hud { visibility: hidden; }
+/* Keep gesture feedback visible while observing; hide only diagnostic HUDs. */
+.app[data-observe="true"] .camera-hud > :not(#handHud) { display: none; }
+.app[data-phase="placed"]:not([data-preview="true"]) #handHud[data-state="tracking"] { display: block; }

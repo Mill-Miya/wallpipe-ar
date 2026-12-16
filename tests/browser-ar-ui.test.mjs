@@ -194,6 +194,14 @@ for (const [width,height] of [[1440,900],[820,1180],[768,1024],[390,844],[320,56
       assert.equal(await page.locator('#operationConsole').isVisible(),false);
       assert.equal(await page.locator('#arCanvas').isVisible(),true);
       assert.equal(await page.locator('#showConsole').isVisible(),true);
+      await page.evaluate(()=>{
+        const hud=document.querySelector('#handHud');
+        hud.dataset.state='tracking';
+        hud.textContent='V-01 にかざし中 50%';
+      });
+      assert.equal(await page.locator('#handHud').isVisible(),true,'Gesture progress must remain visible in observation mode');
+      assert.equal(await page.locator('#positionHud').isVisible(),false,'Position diagnostics stay hidden');
+
       assert.equal(await page.evaluate(()=>window.xrRuns),1);
       await page.locator('#showConsole').click();
       await settings.click();
