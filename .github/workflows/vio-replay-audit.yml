@@ -24,6 +24,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Ensure video decoder
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version | head -n 1
       - name: Install pinned Rust and wasm-bindgen
         run: |
           rustup toolchain install 1.94.0 --profile minimal --target wasm32-unknown-unknown
@@ -38,7 +45,18 @@ jobs:
           RUSTFLAGS="-C target-feature=+simd128" cargo +1.94.0 build --locked --release --lib --target wasm32-unknown-unknown
           wasm-bindgen --target web --no-typescript --out-dir /tmp/vio-pkg target/wasm32-unknown-unknown/release/visloc_wasm.wasm
           cp /tmp/vio-pkg/visloc_wasm.js /tmp/vio-pkg/visloc_wasm.mjs
-          sha256sum /tmp/vio-pkg/visloc_wasm_bg.wasm
+          cd /tmp/vio-pkg
+          sha256sum visloc_wasm.mjs visloc_wasm_bg.wasm | tee SHA256SUMS
+      - name: Save matched engine and licenses
+        run: |
+          cp spatial-v0109/vendor/LICENSE-MIT spatial-v0109/vendor/LICENSE-APACHE /tmp/vio-pkg/
+          printf '%s\n' 'upstream=5a1390822a46212687877df0bef9e06a6927e271' 'rust=1.94.0' 'wasm-bindgen=0.2.129' > /tmp/vio-pkg/BUILD.txt
+          cd /tmp/vio-pkg && sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vio-engine-candidate
+          path: /tmp/vio-pkg/
+          retention-days: 3
       - name: Replay real ADVIO camera and IMU (research test only)
         run: |
           ffmpeg -hide_banner -loglevel error -i upstream/bindings/wasm/web/demo/advio-02.mp4 -frames:v 420 -vf scale=360:640 -pix_fmt gray -f rawvideo /tmp/advio.gray

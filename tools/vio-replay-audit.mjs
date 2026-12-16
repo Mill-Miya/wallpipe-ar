@@ -53,6 +53,9 @@ function replay(name,calib,offsetMs){
   return {summary,frames};
 }
 const cases=[replay('dataset-calibrated', {...rig,frameRateHz:30},0),
-  replay('wallpipe-generic',approximate,0),replay('wallpipe-generic-minus25ms',approximate,-25)];
+  replay('wallpipe-generic',approximate,0),replay('wallpipe-generic-minus25ms',approximate,-25),
+  replay('wallpipe-generic-plus25ms',approximate,25),
+  replay('wallpipe-focal26-minus25ms',{...approximate,fx:approxFocal*26/24,fy:approxFocal*26/24},-25)];
+for(const c of cases) c.summary.trackingCoveragePct=100*c.summary.tracked/n;
 await writeFile('vio-replay-results.json',JSON.stringify({source:demo.source,frameCount:n,notes:'No ground truth in demo JSON: coverage, path and timing are not absolute accuracy. Timings are host CPU, not iPhone.',cases},null,2));
 assert(cases[0].summary.tracked>0,'Calibrated reference must produce tracked poses');
