@@ -1,0 +1,48 @@
+name: Stage verified VIO engine
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/stage-vio-engine.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: vio-engine-candidate
+          run-id: '49742731938'
+          github-token: ${{ github.token }}
+          path: /tmp/verified-vio
+      - name: Verify and smoke-test exact engine
+        run: |
+          cd /tmp/verified-vio
+          printf '%s\n' '691c4a9dd226fc96129afa5cccef6d1a057fce080ba4290bcfa34ccb6b7b4c45  visloc_wasm.mjs' 'd33b4faa66c988a58c1cc9bc6a9fb186b7a6e091ee9f98db5902d7b8d9174e6f  visloc_wasm_bg.wasm' | sha256sum -c -
+          node --input-type=module - <<'JS'
+          import { readFileSync } from 'node:fs';
+          import { initSync, Vio } from './visloc_wasm.mjs';
+          initSync({module:readFileSync('visloc_wasm_bg.wasm')});
+          const v=new Vio({width:360,height:640,fx:444,fy:444,cx:179.5,cy:319.5,distortion:[0,0,0,0],imuFromCamera:[0,1,0,0,.02,.06,-.005],imuRateHz:60,accelNoise:.0144,gyroNoise:.0072,accelBiasWalk:2.1e-5,gyroBiasWalk:5.1e-6,frameRateHz:30},undefined);
+          v.setWatchdog({enabled:true,stillStart:true});
+          v.free();
+          console.log('PASS verified rebuilt VIO engine');
+          JS
+      - name: Stage binary on isolated branch only
+        run: |
+          mkdir -p spatial-v0112/vendor
+          cp /tmp/verified-vio/visloc_wasm_bg.wasm /tmp/verified-vio/SHA256SUMS /tmp/verified-vio/BUILD.txt /tmp/verified-vio/LICENSE-MIT /tmp/verified-vio/LICENSE-APACHE spatial-v0112/vendor/
+          cp /tmp/verified-vio/visloc_wasm.mjs spatial-v0112/vendor/
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -c vio-engine-candidate-20261216
+          git add spatial-v0112/vendor/
+          git commit -m 'Stage hash-verified rebuilt VIO engine'
+          git push origin HEAD:refs/heads/vio-engine-candidate-20261216
