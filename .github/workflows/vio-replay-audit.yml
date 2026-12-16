@@ -1,0 +1,52 @@
+name: VIO offline replay audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['tools/vio-replay-audit.mjs', '.github/workflows/vio-replay-audit.yml']
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: rsasaki0109/visloc-rs
+          ref: 5a1390822a46212687877df0bef9e06a6927e271
+          path: upstream
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned Rust and wasm-bindgen
+        run: |
+          rustup toolchain install 1.94.0 --profile minimal --target wasm32-unknown-unknown
+          curl -fsSL --retry 2 -o /tmp/bindgen.tgz https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.129/wasm-bindgen-0.2.129-x86_64-unknown-linux-musl.tar.gz &&
+            tar -xzf /tmp/bindgen.tgz -C /tmp &&
+            install /tmp/wasm-bindgen-0.2.129-x86_64-unknown-linux-musl/wasm-bindgen "$HOME/.cargo/bin/wasm-bindgen" ||
+            cargo +1.94.0 install wasm-bindgen-cli --version 0.2.129 --locked
+          wasm-bindgen --version | grep '0.2.129'
+      - name: Build pinned upstream single-thread WASM
+        working-directory: upstream/bindings/wasm
+        run: |
+          RUSTFLAGS="-C target-feature=+simd128" cargo +1.94.0 build --locked --release --lib --target wasm32-unknown-unknown
+          wasm-bindgen --target web --no-typescript --out-dir /tmp/vio-pkg target/wasm32-unknown-unknown/release/visloc_wasm.wasm
+          cp /tmp/vio-pkg/visloc_wasm.js /tmp/vio-pkg/visloc_wasm.mjs
+          sha256sum /tmp/vio-pkg/visloc_wasm_bg.wasm
+      - name: Replay real ADVIO camera and IMU (research test only)
+        run: |
+          ffmpeg -hide_banner -loglevel error -i upstream/bindings/wasm/web/demo/advio-02.mp4 -frames:v 420 -vf scale=360:640 -pix_fmt gray -f rawvideo /tmp/advio.gray
+          node tools/vio-replay-audit.mjs upstream/bindings/wasm/web/demo/advio-02.json /tmp/advio.gray /tmp/vio-pkg/visloc_wasm.mjs /tmp/vio-pkg/visloc_wasm_bg.wasm 420
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vio-replay-audit
+          path: vio-replay-results.json
+          if-no-files-found: ignore
+          retention-days: 3
