@@ -115,6 +115,15 @@ try {
   assert(await page.locator('#overlay').isVisible());
   await page.evaluate(() => { window.vioPose.camera[4] = .5; });
   await page.waitForTimeout(800);
+  // Synthetic full orbit around the original fixed anchor. T_w_c is a
+  // camera-to-world quaternion; rotate around world Z while looking inward.
+  for (const degrees of [90,180,270,360]) {
+    await page.evaluate(deg => {
+      const a=deg*Math.PI/180, c=Math.cos(-a/2), s=Math.sin(-a/2), h=Math.SQRT1_2;
+      window.vioPose.camera=[c*h,c*h,s*h,s*h,1.3*Math.sin(a),-1.3+1.3*Math.cos(a),0];
+    }, degrees);
+    await page.waitForTimeout(550);
+  }
   const [download] = await Promise.all([page.waitForEvent('download'), action('ログを保存').click()]);
   const data = JSON.parse(await readFile(await download.path(), 'utf8'));
   const anchor = data.frames.find(frame => frame.event === 'placement');
@@ -124,6 +133,12 @@ try {
   assert(data.diagnostics.replies > 2);
   const frame = data.frames.findLast(row => row.relativeCamera?.[0] === .5);
   assert(frame?.centerNdc?.[0] < -.1, JSON.stringify(data.frames.slice(-4)));
+  for (const angle of [-90,180,90,0]) {
+    const row = data.frames.findLast(f=>f.orbit &&
+      Math.abs(Math.abs(angle)===180 ? Math.abs(f.orbit.angleDeg)-180 : f.orbit.angleDeg-angle)<1 &&
+      Math.abs(f.orbit.radiusM-1.3)<.01 && f.centerNdc?.every(v=>Math.abs(v)<.02));
+    assert(row, 'Fixed anchor must remain centered at synthetic orbit angle '+angle);
+  }
   await page.evaluate(() => { window.vioPose.status = 'coast'; });
   await page.getByText('映像による追跡を喪失しました。', { exact:false }).waitFor();
   assert(await action('測定点を記録').isDisabled());

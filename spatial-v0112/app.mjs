@@ -14,7 +14,7 @@ const capture = document.createElement('canvas');
 const image = el.image.getContext('2d');
 const pixels = capture.getContext('2d', { willReadFrequently: true });
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera();
+const camera = new THREE.PerspectiveCamera(50, 1, .025, 100);
 const halfTurn = new THREE.Quaternion(1, 0, 0, 0);
 const cameraWorldPosition = new THREE.Vector3();
 const anchor = new THREE.Vector3();
@@ -22,6 +22,51 @@ const forward = new THREE.Vector3();
 const screenCenter = new THREE.Vector3();
 const origin = new THREE.Vector3();
 const limit = 3600;
+// Main-camera equivalents from the upstream iPhone screen-family profiles.
+// Screen size is only a hint; the focal field remains editable.
+function suggestedFocal() {
+  if (!/iPhone|iPod/i.test(navigator.userAgent)) return 24;
+  const w = Math.min(screen.width, screen.height), h = Math.max(screen.width, screen.height);
+  const profiles = {'440x956@3':24,'402x874@3':24,'420x912@3':26,'430x932@3':24,
+    '393x852@3':26,'428x926@3':26,'390x844@3':26,'375x812@3':26,
+    '414x896@3':26,'414x896@2':26,'375x667@2':28};
+  return profiles[w+'x'+h+'@'+devicePixelRatio] ?? 24;
+}
+el.focal.value = String(suggestedFocal());
+const videoConstraints = { width:{ideal:640}, height:{ideal:480}, frameRate:{ideal:30,max:30} };
+async function acquireRearCamera(current) {
+  const rear = () => navigator.mediaDevices.getUserMedia({audio:false,
+    video:{...videoConstraints,facingMode:{ideal:'environment'}}});
+  let stream = await rear();
+  if (session !== current) return stream;
+  // Avoid iOS virtual dual/triple/ultrawide cameras changing the projection
+  // while we walk around the anchor. Labels become available after permission.
+  if (/iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+    let devices = [];
+    try { devices = await navigator.mediaDevices.enumerateDevices(); } catch {}
+    if (session !== current) return stream;
+    const main = devices.find(d => d.kind === 'videoinput' &&
+      /^(Back Camera|背面カメラ|バックカメラ)$/i.test(d.label));
+    const track = stream.getVideoTracks()[0];
+    if (main && track && track.getSettings?.().deviceId !== main.deviceId && track.label !== main.label) {
+      stream.getTracks().forEach(t => t.stop());
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({audio:false,
+          video:{...videoConstraints,deviceId:{exact:main.deviceId}}});
+      } catch { if (session !== current) return stream; stream = await rear(); }
+    }
+  }
+  return stream;
+}
+function orbitMeasurement(current) {
+  if (!current.placed || !current.placementCamera) return null;
+  const a = current.placementCamera.clone().sub(anchor);
+  const b = cameraWorldPosition.clone().sub(anchor);
+  const horizontal = Math.hypot(b.x,b.y);
+  if (Math.hypot(a.x,a.y)<.02 || horizontal<.02) return null;
+  return {angleDeg:Math.atan2(a.x*b.y-a.y*b.x,a.x*b.x+a.y*b.y)*180/Math.PI,
+    radiusM:b.length(), displacementM:cameraWorldPosition.distanceTo(current.placementCamera)};
+}
 let renderer, session, records, count = 0, previewFrame = 0;
 const model = createModel(scene, camera, el.overlay, () => {
   if (desktop) queuePreview();
@@ -85,7 +130,10 @@ const diagnostics = current => ({
   cameraMs: current.cameraMs ?? null,
   inputNs: Number.isFinite(current.lastFrameTime) ? current.lastFrameTime : null,
   imuNs: Number.isFinite(current.lastImuTime) ? current.lastImuTime : null,
-  poseNs: current.poseNs ?? null
+  poseNs: current.poseNs ?? null,
+  lens: current.lens ?? null,
+  focal35: current.focal35,
+  orbit: current.orbit ?? null
 });
 
 function showDiagnostics(current) {
@@ -100,7 +148,9 @@ function showDiagnostics(current) {
     'WASM ' + d.wasm + ' / ワーカー ' + d.worker + ' / 入力 ' + d.sent + ' / 応答 ' + d.replies,
     '映像時刻 ' + format(d.cameraMs?.toFixed(1)) + ' ms (' + format(d.cameraClock) +
       ') / 入力 ' + format(d.inputNs) + ' ns',
-    'IMU ' + format(d.imuNs) + ' ns / 姿勢 ' + format(d.poseNs) + ' ns'
+    'IMU ' + format(d.imuNs) + ' ns / 姿勢 ' + format(d.poseNs) + ' ns',
+    'レンズ ' + format(d.lens) + ' / 焦点距離 ' + d.focal35 + ' mm',
+    d.orbit ? '回り込み ' + d.orbit.angleDeg.toFixed(1) + '° / 推定移動 ' + d.orbit.displacementM.toFixed(2) + ' m / 推定距離 ' + d.orbit.radiusM.toFixed(2) + ' m' : '回り込み —'
   ].join('\n');
   return d;
 }
@@ -184,6 +234,7 @@ function acceptPose(current, result) {
   el.place.disabled = !tracked || !model.ready();
   el.checkpoint.disabled = !current.placed || !tracked;
   const center = renderPose(current, current.pose);
+  current.orbit = tracked ? orbitMeasurement(current) : null;
   updateShell();
   if (tracked) {
     status(current.placed ? `追跡中。固定物と${modelName}の位置を比べてください。` :
@@ -196,7 +247,7 @@ function acceptPose(current, result) {
   log('frame', {
     tNs: result.t, state: result.status, camera: result.camera, resets: result.resets,
     processingMs: result.ms, captureToResultMs: current.poseAt - current.frameSentAt,
-    connected: result.connected, centerNdc: center,
+    connected: result.connected, centerNdc: center, orbit: current.orbit,
     relativeCamera: current.placed && tracked ? camera.position.toArray() : null
   });
 }
@@ -212,7 +263,22 @@ function onMotion(current, event) {
   const { accelerationIncludingGravity: a, rotationRate: g } = event;
   if (!a || !g || ![a.x, a.y, a.z, g.alpha, g.beta, g.gamma].every(Number.isFinite)) return;
   const now = performance.now();
-  const t = Math.round((Math.abs(event.timeStamp - now) < 1000 ? event.timeStamp : now) * 1e6);
+  const raw = Math.abs(event.timeStamp - now) < 1000 ? event.timeStamp : now;
+  if (current.lastMotionRaw !== undefined && raw <= current.lastMotionRaw) return;
+  // Browser delivery jitter is not physical sensor motion. Follow the learned
+  // sampling interval, but re-sync after a real gap/burst (upstream approach).
+  let stamp = raw;
+  if (current.lastMotionRaw !== undefined) {
+    const gap = raw - current.lastMotionRaw;
+    if (gap > 0 && gap < 200) current.motionPeriod += .02 * (gap-current.motionPeriod);
+    const predicted = current.lastMotionStamp + current.motionPeriod;
+    stamp = predicted + .1*(raw-predicted);
+    if (Math.abs(stamp-raw)>40 || gap>200) stamp=raw;
+    stamp = Math.max(stamp,current.lastMotionStamp+.25*current.motionPeriod);
+  }
+  current.lastMotionRaw=raw;
+  current.lastMotionStamp=stamp;
+  const t = Math.round(stamp * 1e6);
   if (t <= current.lastImuTime) return;
   current.lastImuTime = t;
   current.imuSamples++;
@@ -408,7 +474,7 @@ el.start.addEventListener('click', async () => {
   el.stop.disabled = false;
   status('カメラの許可を確認中です。');
   const current = session = {
-    imu: [], lastImuTime: -Infinity, lastFrameTime: -Infinity, lastProbeAt: -Infinity,
+    imu: [], lastImuTime: -Infinity, lastFrameTime: -Infinity, lastProbeAt: -Infinity, motionPeriod: 16.67,
     focal35: Number(el.focal.value), cameraState: '許可待ち', videoFrames: 0,
     callbacks: 0, polledFrames: 0, duplicates: 0, canvasState: '未転写', imuEvents: 0, imuSamples: 0, wasm: '読み込み前',
     workerState: '起動前', sent: 0, replies: 0
@@ -479,15 +545,13 @@ el.start.addEventListener('click', async () => {
     if (session === current) stopTracking(current, String(error.message ?? error));
   });
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: false, video: { facingMode: { ideal: 'environment' },
-        width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, max: 30 } }
-    });
+    const stream = await acquireRearCamera(current);
     if (session !== current) {
       stream.getTracks().forEach(track => track.stop());
       return;
     }
     current.stream = stream;
+    current.lens = stream.getVideoTracks()[0]?.label || '背面（種類不明）';
     current.streamAt = performance.now();
     current.cameraState = '取得済み・再生待ち';
     el.camera.srcObject = stream;
@@ -517,6 +581,8 @@ el.place.addEventListener('click', () => {
   }
   const distance = Number(el.distance.value);
   anchor.copy(cameraWorldPosition).addScaledVector(forward, distance);
+  current.placementCamera = cameraWorldPosition.clone();
+  current.orbit = null;
   current.placed = true;
   updateShell();
   el.checkpoint.disabled = false;
@@ -526,6 +592,7 @@ el.place.addEventListener('click', () => {
 el.reset.addEventListener('click', () => {
   if (!session) return;
   session.placed = false;
+  session.orbit = null;
   el.checkpoint.disabled = true;
   renderPose(session, null);
   updateShell();
@@ -536,7 +603,7 @@ el.checkpoint.addEventListener('click', () => {
 });
 el.save.addEventListener('click', () => {
   const sorted = Array.from({ length: Math.min(limit, count) }, (_, i) => records[(Math.max(0, count - limit) + i) % limit]);
-  const url = URL.createObjectURL(new Blob([JSON.stringify({ version: '0.10.12', diagnostics: session ? diagnostics(session) : null, frames: sorted })],
+  const url = URL.createObjectURL(new Blob([JSON.stringify({ version: '0.10.12-orbit1', diagnostics: session ? diagnostics(session) : null, frames: sorted })],
     { type: 'application/json' }));
   const link = document.createElement('a');
   link.href = url;
