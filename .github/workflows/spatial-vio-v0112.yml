@@ -2,10 +2,10 @@ name: v0.10.12 VIO pipes
 on:
   pull_request:
     branches: [main]
-    paths: ['spatial-v0112/**', 'tests/spatial-vio-v0112.test.mjs']
+    paths: ['spatial-v0112/**', 'tests/spatial-vio-v0112.test.mjs', '.github/workflows/spatial-vio-v0112.yml']
   push:
     branches: [main]
-    paths: ['spatial-v0112/**', 'tests/spatial-vio-v0112.test.mjs']
+    paths: ['spatial-v0112/**', 'tests/spatial-vio-v0112.test.mjs', '.github/workflows/spatial-vio-v0112.yml']
 permissions:
   contents: read
 jobs:
@@ -20,13 +20,17 @@ jobs:
         with:
           node-version: '22'
       - run: npm install --no-save --no-audit --no-fund playwright@1.56.1
-      - name: Validate WebAssembly and fixed-anchor behavior
+      - name: Start preview
         run: |
           node tools/serve-preview.mjs >/tmp/spatial-web.log 2>&1 &
           sleep 2
-          node tests/spatial-vio-v0112.test.mjs
-      - name: Confirm the exact public candidate
-        if: github.event_name == 'push'
+      - name: Fixed-anchor orbit with synthetic poses (no VIO WASM)
+        run: WALLPIPE_SKIP_ENGINE=1 node tests/spatial-vio-v0112.test.mjs
+      - name: Genuine VIO WebAssembly startup
+        if: '!cancelled()'
+        run: WALLPIPE_ENGINE_ONLY=1 node tests/spatial-vio-v0112.test.mjs
+      - name: Public candidate synthetic orbit
+        if: github.event_name == 'push' && !cancelled()
         run: |
           curl -fsSL --retry 12 --retry-all-errors --retry-delay 6 'https://mill-miya.github.io/wallpipe-ar/spatial-v0112/?rev=spatial12' | grep 'v0.10.12'
-          WALLPIPE_TEST_URL=https://mill-miya.github.io/wallpipe-ar/spatial-v0112/ node tests/spatial-vio-v0112.test.mjs
+          WALLPIPE_SKIP_ENGINE=1 WALLPIPE_TEST_URL=https://mill-miya.github.io/wallpipe-ar/spatial-v0112/ node tests/spatial-vio-v0112.test.mjs

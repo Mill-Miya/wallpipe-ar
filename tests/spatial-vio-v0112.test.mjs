@@ -12,6 +12,7 @@ try {
   assert.equal(await entry.getByRole('link', {name: '通常', exact:true}).getAttribute('href'), './index.html');
   assert.equal(await entry.getByRole('link', {name: '試験拡張版', exact:true}).getAttribute('href'), './spatial-v0112/index.html');
   await entry.close();
+  if (!process.env.WALLPIPE_SKIP_ENGINE) {
   const engine = await browser.newPage();
   if (process.env.WALLPIPE_VIO_WASM) {
     const wasm = await readFile(process.env.WALLPIPE_VIO_WASM);
@@ -33,7 +34,9 @@ try {
   })).then(result => result.type === 'ready' ? 'ready' : result.message), 'ready');
   await engine.close();
   console.log('PASS genuine WebAssembly boots in a Chromium module worker');
+  }
 
+  if (!process.env.WALLPIPE_ENGINE_ONLY) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, userAgent: 'iPhone Safari', acceptDownloads: true });
   await page.addInitScript(() => {
     const originalCallback = HTMLVideoElement.prototype.requestVideoFrameCallback;
@@ -151,7 +154,8 @@ try {
   await action('停止').click();
   assert.equal(await page.evaluate(() => window.testStream.getTracks()[0].readyState), 'ended');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-  console.log('PASS camera permission, fixed-anchor parallax, coast, reset, JSON log and camera cleanup');
+  console.log('PASS camera permission, fixed-anchor parallax, full orbit, coast, reset, JSON log and camera cleanup');
+  }
 } finally {
   await browser.close();
 }
