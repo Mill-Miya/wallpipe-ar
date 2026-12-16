@@ -7,6 +7,16 @@ const {WallPipeEngine: Engine, WallPipeValvePlacement: Mount,
 
 export function createPipes(scene, camera, canvas, redraw) {
   const model = new THREE.Group();
+  const scale = document.getElementById('pipeScale');
+  const desktop = !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) && !(navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (desktop) scale.value = '1';
+  function applyScale() {
+    model.scale.setScalar(Number(scale.value));
+    model.updateMatrixWorld(true);
+    redraw();
+  }
+  model.scale.setScalar(Number(scale.value));
+  scale.addEventListener('change', applyScale);
   scene.add(model, new THREE.HemisphereLight(0xf3fffc, 0x49605f, 2.2));
   const light = new THREE.DirectionalLight(0xffffff, 1.5);
   light.position.set(1, -2, 3);

@@ -6,11 +6,14 @@ const desktop = !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) &&
   !(navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const createModel = valveMode
   ? (await import('./valve-ar.mjs')).createValve
-  : (await import('./pipes.mjs')).createPipes;
+  : (await import('./pipes.mjs?rev=quality3')).createPipes;
 
 const el = Object.fromEntries(['view','image','overlay','camera','status','start','stop','place',
   'distance','focal','timeOffset','checkpoint','save','diagnostics','app','stage','statusText','info','reset','collapse'].map(id => [id, document.getElementById(id)]));
 const capture = document.createElement('canvas');
+// A single matched source frame, retained until its VIO pose arrives.
+const displayCapture = document.createElement('canvas');
+const displayPixels = displayCapture.getContext('2d', { alpha:false });
 const image = el.image.getContext('2d');
 const pixels = capture.getContext('2d', { willReadFrequently: true });
 const scene = new THREE.Scene();
@@ -33,7 +36,7 @@ function suggestedFocal() {
   return profiles[w+'x'+h+'@'+devicePixelRatio] ?? 24;
 }
 el.focal.value = String(suggestedFocal());
-const videoConstraints = { width:{ideal:640}, height:{ideal:480}, frameRate:{ideal:30,max:30} };
+const videoConstraints = { width:{ideal:1280}, height:{ideal:720}, frameRate:{ideal:30,max:30} };
 async function acquireRearCamera(current) {
   const rear = () => navigator.mediaDevices.getUserMedia({audio:false,
     video:{...videoConstraints,facingMode:{ideal:'environment'}}});
@@ -220,7 +223,7 @@ function acceptPose(current, result) {
   current.replies++;
   current.poseNs = result.t;
   current.workerState = result.status;
-  image.drawImage(capture, 0, 0);
+  image.drawImage(displayCapture, 0, 0);
   const restart = (current.resets !== undefined && current.resets !== result.resets) ||
     result.status.startsWith('reset');
   if (restart && current.placed) {
@@ -323,7 +326,9 @@ function beginIfReady(current) {
   };
   try {
     renderer ??= new THREE.WebGLRenderer({ canvas: el.overlay, alpha: true, antialias: true });
-    renderer.setSize(width, height, false);
+    // Keep the estimator at 360 px short side; render geometry at 2x.
+    renderer.setPixelRatio(1);
+    renderer.setSize(width * 2, height * 2, false);
   } catch {
     stopTracking(current, 'WebGL描画を開始できません。カメラ映像は表示できます。');
     return;
@@ -336,7 +341,7 @@ function beginIfReady(current) {
   current.worker.postMessage({ type: 'start', rig });
   postImu(current, current.imu);
   current.imu = [];
-  log('session', { rig, projection: camera.projectionMatrix.toArray(), timestampOffsetMs: current.timeOffsetMs, accelSign: current.accelSign });
+  log('session', { rig, projection: camera.projectionMatrix.toArray(), displaySize:[displayCapture.width,displayCapture.height], renderSize:[el.overlay.width,el.overlay.height], timestampOffsetMs: current.timeOffsetMs, accelSign: current.accelSign });
 }
 
 function schedule(current) {
@@ -383,8 +388,12 @@ function frame(current, now, metadata) {
     current.videoWidth = video.videoWidth;
     current.videoHeight = video.videoHeight;
     const ratio = 360 / Math.min(video.videoWidth, video.videoHeight);
-    capture.width = el.image.width = Math.round(video.videoWidth * ratio);
-    capture.height = el.image.height = Math.round(video.videoHeight * ratio);
+    capture.width = Math.round(video.videoWidth * ratio);
+    capture.height = Math.round(video.videoHeight * ratio);
+    // Bound full-colour copies to 720 px short side, never upscale camera pixels.
+    const displayRatio = Math.min(1, 720 / Math.min(video.videoWidth, video.videoHeight), 1440 / Math.max(video.videoWidth, video.videoHeight));
+    displayCapture.width = el.image.width = Math.max(1, Math.round(video.videoWidth * displayRatio));
+    displayCapture.height = el.image.height = Math.max(1, Math.round(video.videoHeight * displayRatio));
     el.view.style.setProperty('--video-aspect', video.videoWidth / video.videoHeight);
     el.view.classList.add('has-camera');
   }
@@ -407,7 +416,8 @@ function frame(current, now, metadata) {
   let rgba;
   try {
     pixels.clearRect(0, 0, capture.width, capture.height);
-    pixels.drawImage(video, 0, 0, capture.width, capture.height);
+    displayPixels.drawImage(video, 0, 0, displayCapture.width, displayCapture.height);
+    pixels.drawImage(displayCapture, 0, 0, capture.width, capture.height);
     rgba = pixels.getImageData(0, 0, capture.width, capture.height).data;
   } catch {
     current.canvasState = '転写または画素取得に失敗';
@@ -604,7 +614,7 @@ el.checkpoint.addEventListener('click', () => {
 });
 el.save.addEventListener('click', () => {
   const sorted = Array.from({ length: Math.min(limit, count) }, (_, i) => records[(Math.max(0, count - limit) + i) % limit]);
-  const url = URL.createObjectURL(new Blob([JSON.stringify({ version: '0.10.12-recovery2', diagnostics: session ? diagnostics(session) : null, frames: sorted })],
+  const url = URL.createObjectURL(new Blob([JSON.stringify({ version: '0.10.12-quality3', diagnostics: session ? diagnostics(session) : null, frames: sorted })],
     { type: 'application/json' }));
   const link = document.createElement('a');
   link.href = url;

@@ -106,6 +106,20 @@ try {
   await action('この向きに配管を配置').click();
   assert(await action('配置を解除').isVisible());
   assert(await page.locator('#image').isVisible());
+  const display = await page.evaluate(() => {
+    const image = document.querySelector('#image');
+    const overlay = document.querySelector('#overlay');
+    return {image:[image.width,image.height],overlay:[overlay.width,overlay.height],
+      scale:document.querySelector('#pipeScale').value};
+  });
+  assert.deepEqual(display,{image:[480,640],overlay:[720,960],scale:'1.85'},
+    'Display retains source detail while geometry uses 2x tracking resolution');
+  await page.evaluate(()=>{
+    const scale=document.querySelector('#pipeScale');
+    scale.value='2.25'; scale.dispatchEvent(new Event('change'));
+  });
+  assert(await page.locator('#overlay').isVisible(),'Resizing preserves the active placement');
+
   await action('測定点を記録').click();
   await page.getByText('通水系統 3 / 3', {exact: true}).waitFor();
   await action('選択したバルブを閉める').click();
