@@ -12,12 +12,15 @@
  function createState(){return{held:-1,pinched:false,rearm:false,previousAngle:0,accum:0,startValue:0,hover:-1,hoverSince:0,hoverFired:false,cooldownUntil:0};}
  function reset(state){Object.assign(state,createState());return state;}
  function nearest(point,valves,radius=72){let index=-1,best=radius;for(let i=0;i<valves.length;i++){const d=distance(point,valves[i]);if(d<best){best=d;index=i;}}return index;}
- // Image-space center of the hand body: midpoint of wrist and MCP centroid.
+ // Image-space hand target: 65% from the wrist toward the MCP centroid.
  // Works for either hand and either palm/back facing the camera.
  function handCenter(points){
   const knuckles=[5,9,13,17];
-  return {x:(points[0].x+knuckles.reduce((sum,i)=>sum+points[i].x,0)/4)/2,
-    y:(points[0].y+knuckles.reduce((sum,i)=>sum+points[i].y,0)/4)/2};
+  const weight=.65;
+  const kx=knuckles.reduce((sum,i)=>sum+points[i].x,0)/4;
+  const ky=knuckles.reduce((sum,i)=>sum+points[i].y,0)/4;
+  return {x:points[0].x+(kx-points[0].x)*weight,
+    y:points[0].y+(ky-points[0].y)*weight};
  }
  function isOpenHand(points){
   const wrist=points[0],index=points[8],indexJoint=points[6],middle=points[12],middleJoint=points[10];

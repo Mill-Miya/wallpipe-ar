@@ -70,7 +70,7 @@ for(const [i,y] of [[5,270],[9,290],[13,310],[17,330]])open[i]={x:300,y};
 open[4]={x:290,y:235};open[8]={x:370,y:270};open[6]={x:320,y:270};
 open[12]={x:380,y:290};open[10]={x:325,y:290};
 const center=gesture.handCenter(open);
-assert.deepEqual(center,{x:270,y:300});
+assert.deepEqual(center,{x:279,y:300});
 const tip={x:330,y:252.5};
 const handTargets=[center,tip];
 const handDwell=gesture.createState();

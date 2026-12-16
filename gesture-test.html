@@ -30,7 +30,7 @@ p{line-height:1.65}.lede{font-size:13px;color:#4e6465;margin:0 0 17px}.section{b
 header{min-height:76px!important;height:auto!important;padding-top:max(8px,env(safe-area-inset-top))!important;padding-bottom:8px!important}.maker-credit{display:flex!important;align-items:center;justify-content:center;flex:0 0 56px;min-height:56px}.maker-credit img{display:block;width:46px;height:46px;object-fit:contain;transform:scale(1.28)}header>div,header>b{flex:1;min-width:0}header>a:last-child{min-height:44px;display:flex;align-items:center}
 </style>
 <script src="./js/piping-engine.js" defer></script>
-<script src="./js/gesture-control.js?rev=handcenter1" defer></script>
+<script src="./js/gesture-control.js?rev=handcenter2" defer></script>
 </head>
 <body>
 <header><a class="maker-credit" href="https://mill-miya.github.io/" target="_blank" rel="noopener noreferrer" aria-label="Mill-Miyaのポートフォリオ（新しいタブ）"><img src="./assets/brand/r-logo-black.svg" width="46" height="46" alt=""></a><div><strong>WallPipe AR</strong><small>HAND INTERACTION / EXPERIMENT 02</small></div><a href="./spatial-test.html">空間固定テストを見る</a></header>
@@ -47,7 +47,7 @@ header{min-height:76px!important;height:auto!important;padding-top:max(8px,env(s
  <div class="section"><h2>01 / カメラと認識</h2><div class="controls"><button id="startBtn" class="primary" type="button">カメラを起動</button><button id="stopBtn" type="button" disabled>停止する</button></div><div class="controls" style="margin-top:8px"><button id="rearBtn" type="button" aria-pressed="true">背面カメラ</button><button id="frontBtn" type="button" aria-pressed="false">前面カメラ</button></div><p class="note" style="margin-top:9px">初回にモデルを取得するためネット接続が必要です。認識は端末上で行い、カメラ映像をこのアプリのサーバーに送信しません。</p></div>
  <div class="section"><h2>02 / 設備モデル</h2><select id="mode" aria-label="設備モデル"><option value="water">給水設備・枝管3系統</option><option value="air">空調設備・並列コイル3系統</option><option value="plant">工場設備・並列設備2〜5系統</option></select><button id="newBtn" type="button" style="width:100%;margin-top:8px">新しい配管を生成</button></div>
  <div class="section"><h2>03 / 選択中のバルブ</h2><div class="valueRow"><span id="valveName">V-01</span><strong id="valueText">100%</strong></div><input class="range" id="openSlider" type="range" min="0" max="100" step="1" value="100" aria-label="選択中バルブの開度"><div class="progress" aria-hidden="true"><div id="progressFill" style="width:100%"></div></div><div class="controls" style="margin-top:10px"><button id="closeValve" type="button">全閉にする</button><button id="openValve" type="button">全開にする</button></div><p id="flowSummary" role="status">通水中：3系統 / 3系統</p></div>
- <div class="section"><h2>04 / 手の操作</h2><ol class="guide"><li>背面カメラにもう片方の手を映し、バルブの近くに指を合わせます。</li><li><strong>親指と人差し指でつまみ、手を回転</strong>すると開度が変化します。</li><li>手を開いて手の甲の中央を<strong>1.4秒かざす</strong>と、バルブの全開・全閉を切り替えます。</li><li>誤操作した場合は下のスライダーで開度を修正できます。</li></ol></div>
+ <div class="section"><h2>04 / 手の操作</h2><ol class="guide"><li>背面カメラにもう片方の手を映し、バルブの近くに指を合わせます。</li><li><strong>親指と人差し指でつまみ、手を回転</strong>すると開度が変化します。</li><li>手を開いて手の甲の中央より指の付け根寄りを<strong>1.4秒かざす</strong>と、バルブの全開・全閉を切り替えます。</li><li>誤操作した場合は下のスライダーで開度を修正できます。</li></ol></div>
  <p class="note">技術的制約：これは手認識と流量計算を検証する2Dカメラ合成です。実際のバルブや配管は検出しません。空間固定AR（Quick Look）中に手認識を重ねるものではありません。開度と流量は教育用の簡易近似です。</p>
 </aside>
 </main>
